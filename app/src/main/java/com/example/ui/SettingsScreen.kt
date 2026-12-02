@@ -82,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.example.BuildConfig
 import com.example.auth.AuthHelper
 import com.example.auth.GoogleAccountSignInResult
 import com.example.backup.GoogleDriveBackupManager
@@ -996,6 +997,29 @@ fun SettingsScreen(
                         checked = prefs.biometricEnabled,
                         onCheckedChange = onBiometricToggle,
                         modifier = Modifier.testTag("biometric_toggle")
+                    )
+                }
+            }
+        }
+
+        // App Version Card
+        item {
+            SettingsCard(title = if (lang == AppLanguage.BN) "অ্যাপ সংস্করণ" else "App Version") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().testTag("settings_app_version"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.appTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

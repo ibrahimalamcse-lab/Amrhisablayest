@@ -62,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,8 +118,8 @@ fun PhotoScanSheet(
     val context = LocalContext.current
     val strings = AppStrings.get(language)
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var lastImageUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var lastImageUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var noticeMessage by remember { mutableStateOf<String?>(null) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(

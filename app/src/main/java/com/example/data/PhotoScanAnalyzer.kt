@@ -3,9 +3,11 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import com.example.model.AppLanguage
 import com.example.model.BudgetType
@@ -191,10 +193,38 @@ object PhotoScanAnalyzer {
         maxDimPx: Int = 1400
     ): Bitmap = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val source = ImageDecoder.createSource(resolver, uri)
+                return@withContext ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    val largest = max(w, h)
+                    if (largest > maxDimPx && w > 0 && h > 0) {
+                        val scale = maxDimPx.toFloat() / largest.toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "ImageDecoder path failed, falling back to BitmapFactory", e)
+            }
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
+        val opened = resolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: throw IOException("Unable to open selected image.")
+            true
+        } ?: false
+        if (!opened) {
+            throw IOException("Unable to open selected image.")
+        }
 
         val srcWidth = bounds.outWidth
         val srcHeight = bounds.outHeight
