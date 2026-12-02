@@ -1,0 +1,126 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "User-level app settings including language, theme, dark mode, font, currency, and biometric lock",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "language": { "type": "string", "enum": ["EN", "BN"] },
+        "themeStyle": { "type": "string", "enum": ["EMERALD", "LEAVES", "SEA", "TERRACOTTA", "SLATE"] },
+        "darkMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "fontChoice": { "type": "string", "enum": ["PLUS_JAKARTA", "HIND_SILIGURI", "NOTO_BENGALI", "PLAYFAIR", "JETBRAINS_MONO"] },
+        "currency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "INR", "SAR", "AED", "MYR", "SGD"] },
+        "biometricEnabled": { "type": "boolean" },
+        "lastBackupAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "language", "themeStyle", "darkMode", "fontChoice", "currency", "biometricEnabled", "lastBackupAt", "createdAt", "updatedAt"]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Personal income or expense transaction across Cash, Bank, or MFS channels",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"] },
+        "amountBdt": { "type": "number" },
+        "category": { "type": "string" },
+        "channel": { "type": "string", "enum": ["CASH", "BANK", "MFS"] },
+        "accountLabel": { "type": "string" },
+        "note": { "type": "string" },
+        "txTimeMillis": { "type": "integer" },
+        "linkedBudgetId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "amountBdt", "category", "channel", "note", "txTimeMillis", "createdAt", "updatedAt"]
+    },
+    "BudgetPlan": {
+      "title": "BudgetPlan",
+      "description": "Pre-expense shopping, monthly, or custom budget with multiple items editable before and after settlement",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "budgetType": { "type": "string", "enum": ["SHOPPING", "MONTHLY", "OTHER"] },
+        "channel": { "type": "string", "enum": ["CASH", "BANK", "MFS"] },
+        "settled": { "type": "boolean" },
+        "linkedTxId": { "type": "string" },
+        "items": { "type": "array" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "budgetType", "channel", "settled", "items", "note", "createdAt", "updatedAt"]
+    },
+    "LoanRecord": {
+      "title": "LoanRecord",
+      "description": "Personal loan borrowed or money lent out with due date, contact details, settlement, and Tagada reminder",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "direction": { "type": "string", "enum": ["BORROWED", "LENT"] },
+        "personName": { "type": "string" },
+        "personPhone": { "type": "string" },
+        "amountBdt": { "type": "number" },
+        "paidAmountBdt": { "type": "number" },
+        "channel": { "type": "string", "enum": ["CASH", "BANK", "MFS"] },
+        "settled": { "type": "boolean" },
+        "dueTimeMillis": { "type": "integer" },
+        "reminderMinutesBefore": { "type": "integer" },
+        "reminderEnabled": { "type": "boolean" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "direction", "personName", "amountBdt", "paidAmountBdt", "channel", "settled", "dueTimeMillis", "reminderMinutesBefore", "reminderEnabled", "note", "createdAt", "updatedAt"]
+    },
+    "ShopEntry": {
+      "title": "ShopEntry",
+      "description": "Shopper cash sale, cash buy, or customer due record with contact details, settlement, and reminder",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["CASH_SALE", "CASH_BUY", "DUE"] },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "itemSummary": { "type": "string" },
+        "amountBdt": { "type": "number" },
+        "paidAmountBdt": { "type": "number" },
+        "channel": { "type": "string", "enum": ["CASH", "BANK", "MFS"] },
+        "settled": { "type": "boolean" },
+        "dueTimeMillis": { "type": "integer" },
+        "reminderMinutesBefore": { "type": "integer" },
+        "reminderEnabled": { "type": "boolean" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entryType", "customerName", "itemSummary", "amountBdt", "paidAmountBdt", "channel", "settled", "dueTimeMillis", "reminderMinutesBefore", "reminderEnabled", "note", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user preferences document"
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinanceTransaction" },
+      "description": "Per-user personal income and expense ledger"
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/BudgetPlan" },
+      "description": "Per-user shopping, monthly, and custom budgets"
+    },
+    "/users/{userId}/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/LoanRecord" },
+      "description": "Per-user personal loans and money lending records"
+    },
+    "/users/{userId}/shopEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/ShopEntry" },
+      "description": "Per-user shop cash sales, cash buys, and due ledger"
+    }
+  }
+}

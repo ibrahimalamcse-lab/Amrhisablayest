@@ -1,0 +1,6 @@
+{
+  "name": "Amar Hishab",
+  "description": "Bilingual Bangla and English personal and shop finance manager with AI voice entry, budgets, loans, shop ledger, reports, and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,197 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny all reads and writes
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidChannel(channel) {
+      return channel in ['CASH', 'BANK', 'MFS'];
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUserPreferences(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.language in ['EN', 'BN'] &&
+             data.themeStyle in ['EMERALD', 'LEAVES', 'SEA', 'TERRACOTTA', 'SLATE'] &&
+             data.darkMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             data.fontChoice in ['PLUS_JAKARTA', 'HIND_SILIGURI', 'NOTO_BENGALI', 'PLAYFAIR', 'JETBRAINS_MONO'] &&
+             data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR', 'SAR', 'AED', 'MYR', 'SGD'] &&
+             data.biometricEnabled is bool &&
+             data.lastBackupAt is int && data.lastBackupAt >= 0;
+    }
+
+    function isValidFinanceTransaction(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.type in ['INCOME', 'EXPENSE'] &&
+             (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+             isValidChannel(data.channel) &&
+             (!('accountLabel' in data) || (data.accountLabel is string && data.accountLabel.size() <= 64)) &&
+             data.note is string && data.note.size() <= 500 &&
+             data.txTimeMillis is int && data.txTimeMillis >= 0 &&
+             (!('linkedBudgetId' in data) || (data.linkedBudgetId is string && data.linkedBudgetId.size() <= 128));
+    }
+
+    function isValidBudgetPlan(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.budgetType in ['SHOPPING', 'MONTHLY', 'OTHER'] &&
+             isValidChannel(data.channel) &&
+             data.settled is bool &&
+             (!('linkedTxId' in data) || (data.linkedTxId is string && data.linkedTxId.size() <= 128)) &&
+             data.items is list && data.items.size() <= 100 &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidLoanRecord(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.direction in ['BORROWED', 'LENT'] &&
+             data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 120 &&
+             (!('personPhone' in data) || (data.personPhone is string && data.personPhone.size() <= 32)) &&
+             (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
+             (data.paidAmountBdt is int || data.paidAmountBdt is float) && data.paidAmountBdt >= 0 &&
+             isValidChannel(data.channel) &&
+             data.settled is bool &&
+             data.dueTimeMillis is int && data.dueTimeMillis >= 0 &&
+             data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 &&
+             data.reminderEnabled is bool &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidShopEntry(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.entryType in ['CASH_SALE', 'CASH_BUY', 'DUE'] &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32)) &&
+             data.itemSummary is string && data.itemSummary.size() <= 300 &&
+             (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
+             (data.paidAmountBdt is int || data.paidAmountBdt is float) && data.paidAmountBdt >= 0 &&
+             isValidChannel(data.channel) &&
+             data.settled is bool &&
+             data.dueTimeMillis is int && data.dueTimeMillis >= 0 &&
+             data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 &&
+             data.reminderEnabled is bool &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(settingId) &&
+                       incoming().keys().hasAll(['userId', 'language', 'themeStyle', 'darkMode', 'fontChoice', 'currency', 'biometricEnabled', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'language', 'themeStyle', 'darkMode', 'fontChoice', 'currency', 'biometricEnabled', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidUserPreferences(incoming());
+      allow update: if isOwner(userId) && isValidId(settingId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidUserPreferences(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['language', 'themeStyle', 'darkMode', 'fontChoice', 'currency', 'biometricEnabled', 'lastBackupAt', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+
+    match /users/{userId}/transactions/{txId} {
+      allow get: if isOwner(userId) && isValidId(txId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(txId) &&
+                       incoming().keys().hasAll(['userId', 'type', 'amountBdt', 'category', 'channel', 'note', 'txTimeMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'type', 'amountBdt', 'category', 'channel', 'accountLabel', 'note', 'txTimeMillis', 'linkedBudgetId', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidFinanceTransaction(incoming());
+      allow update: if isOwner(userId) && isValidId(txId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidFinanceTransaction(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountBdt', 'category', 'channel', 'accountLabel', 'note', 'txTimeMillis', 'linkedBudgetId', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(txId);
+    }
+
+    match /users/{userId}/budgets/{budgetId} {
+      allow get: if isOwner(userId) && isValidId(budgetId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(budgetId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'budgetType', 'channel', 'settled', 'items', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'budgetType', 'channel', 'settled', 'linkedTxId', 'items', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidBudgetPlan(incoming());
+      allow update: if isOwner(userId) && isValidId(budgetId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidBudgetPlan(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'budgetType', 'channel', 'settled', 'linkedTxId', 'items', 'note', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(budgetId);
+    }
+
+    match /users/{userId}/loans/{loanId} {
+      allow get: if isOwner(userId) && isValidId(loanId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(loanId) &&
+                       incoming().keys().hasAll(['userId', 'direction', 'personName', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'direction', 'personName', 'personPhone', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidLoanRecord(incoming());
+      allow update: if isOwner(userId) && isValidId(loanId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidLoanRecord(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['direction', 'personName', 'personPhone', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(loanId);
+    }
+
+    match /users/{userId}/shopEntries/{entryId} {
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(entryId) &&
+                       incoming().keys().hasAll(['userId', 'entryType', 'customerName', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'entryType', 'customerName', 'customerPhone', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidShopEntry(incoming());
+      allow update: if isOwner(userId) && isValidId(entryId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidShopEntry(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['entryType', 'customerName', 'customerPhone', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+  }
+}
