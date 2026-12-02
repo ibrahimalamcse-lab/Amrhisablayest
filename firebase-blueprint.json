@@ -2,21 +2,41 @@
   "entities": {
     "UserPreferences": {
       "title": "UserPreferences",
-      "description": "User-level app settings including language, theme, dark mode, font, currency, and biometric lock",
+      "description": "User-level app settings including language, theme, dark mode, font, currency, swipe-to-delete, auto-sync, and biometric lock",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
         "language": { "type": "string", "enum": ["EN", "BN"] },
-        "themeStyle": { "type": "string", "enum": ["EMERALD", "LEAVES", "SEA", "TERRACOTTA", "SLATE"] },
+        "themeStyle": {
+          "type": "string",
+          "enum": [
+            "EMERALD", "LEAVES", "SEA", "MOUNTAINS", "DUSK",
+            "TERRACOTTA", "SLATE", "ROYAL_VIOLET", "SUNSET_CORAL",
+            "NEON_AURORA", "BERRY_ROSE", "COBALT_GOLD"
+          ]
+        },
         "darkMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
         "fontChoice": { "type": "string", "enum": ["PLUS_JAKARTA", "HIND_SILIGURI", "NOTO_BENGALI", "PLAYFAIR", "JETBRAINS_MONO"] },
+        "fontScale": { "type": "number" },
         "currency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "INR", "SAR", "AED", "MYR", "SGD"] },
         "biometricEnabled": { "type": "boolean" },
+        "swipeToDeleteEnabled": { "type": "boolean" },
+        "autoSyncEnabled": { "type": "boolean" },
+        "hideHomeAmounts": { "type": "boolean" },
+        "hideScreenshotAmounts": { "type": "boolean" },
+        "homeBlurLevelDp": { "type": "number" },
         "lastBackupAt": { "type": "integer" },
+        "lastDriveBackupAt": { "type": "integer" },
+        "lastCloudSyncAt": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["userId", "language", "themeStyle", "darkMode", "fontChoice", "currency", "biometricEnabled", "lastBackupAt", "createdAt", "updatedAt"]
+      "required": [
+        "userId", "language", "themeStyle", "darkMode", "fontChoice",
+        "fontScale", "currency", "biometricEnabled", "swipeToDeleteEnabled",
+        "autoSyncEnabled", "lastBackupAt", "lastDriveBackupAt", "lastCloudSyncAt",
+        "createdAt", "updatedAt"
+      ]
     },
     "FinanceTransaction": {
       "title": "FinanceTransaction",
@@ -57,7 +77,7 @@
     },
     "LoanRecord": {
       "title": "LoanRecord",
-      "description": "Personal loan borrowed or money lent out with due date, contact details, settlement, and Tagada reminder",
+      "description": "Personal loan borrowed or money lent out with continuous account history, due date, settlement, and Tagada reminder",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -72,6 +92,7 @@
         "reminderMinutesBefore": { "type": "integer" },
         "reminderEnabled": { "type": "boolean" },
         "note": { "type": "string" },
+        "history": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -79,7 +100,7 @@
     },
     "ShopEntry": {
       "title": "ShopEntry",
-      "description": "Shopper cash sale, cash buy, or customer due record with contact details, settlement, and reminder",
+      "description": "Shopper cash sale, cash buy, or continuous customer hisab / due book with edit, more due, partial/full settlement, and history",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -95,10 +116,99 @@
         "reminderMinutesBefore": { "type": "integer" },
         "reminderEnabled": { "type": "boolean" },
         "note": { "type": "string" },
+        "history": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "entryType", "customerName", "itemSummary", "amountBdt", "paidAmountBdt", "channel", "settled", "dueTimeMillis", "reminderMinutesBefore", "reminderEnabled", "note", "createdAt", "updatedAt"]
+    },
+    "AccountBook": {
+      "title": "AccountBook",
+      "description": "Talikhata-style custom book for any business, shop, project, farm, or family work",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "bookType": { "type": "string", "enum": ["BUSINESS", "SHOP", "PERSONAL", "PROJECT", "AGRICULTURE", "EVENT", "OTHER"] },
+        "description": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "updatedMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "bookType", "description", "archived", "updatedMillis", "createdAt", "updatedAt"]
+    },
+    "BookEntry": {
+      "title": "BookEntry",
+      "description": "Ledger entry inside a custom Talikhata book supporting Cash In, Cash Out, Due Given, Payment Received, and continuous due history",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bookId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["CASH_IN", "CASH_OUT", "DUE_GIVEN", "PAYMENT_RECEIVED"] },
+        "titleOrPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "amountBdt": { "type": "number" },
+        "paidAmountBdt": { "type": "number" },
+        "settled": { "type": "boolean" },
+        "channel": { "type": "string", "enum": ["CASH", "BANK", "MFS"] },
+        "note": { "type": "string" },
+        "entryTimeMillis": { "type": "integer" },
+        "history": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "bookId", "entryType", "titleOrPerson", "amountBdt", "paidAmountBdt", "settled", "channel", "note", "entryTimeMillis", "createdAt", "updatedAt"]
+    },
+    "SavingsAccount": {
+      "title": "SavingsAccount",
+      "description": "Savings vault account storing Bank, DPS/FDR, Gold (with weight & unit), MFS, Cash, or Investments",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["BANK", "DPS_FDR", "GOLD", "MFS", "CASH", "INVESTMENT", "OTHER"] },
+        "institution": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "balanceBdt": { "type": "number" },
+        "targetBdt": { "type": "number" },
+        "goldQuantity": { "type": "number" },
+        "goldUnit": { "type": "string", "enum": ["NONE", "VORI", "ANA", "GRAM"] },
+        "interestRateNote": { "type": "string" },
+        "note": { "type": "string" },
+        "updatedMillis": { "type": "integer" },
+        "history": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "institution", "accountNumber", "balanceBdt", "targetBdt", "goldQuantity", "goldUnit", "interestRateNote", "note", "updatedMillis", "createdAt", "updatedAt"]
+    },
+    "CategoryItem": {
+      "title": "CategoryItem",
+      "description": "User income or expense category",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "txType": { "type": "string", "enum": ["INCOME", "EXPENSE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "txType", "createdAt", "updatedAt"]
+    },
+    "SavedItemPreset": {
+      "title": "SavedItemPreset",
+      "description": "Reusable saved product/item preset for quick budget entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "defaultCategory": { "type": "string" },
+        "lastPriceBdt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "defaultCategory", "lastPriceBdt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -121,6 +231,26 @@
     "/users/{userId}/shopEntries/{entryId}": {
       "schema": { "$ref": "#/entities/ShopEntry" },
       "description": "Per-user shop cash sales, cash buys, and due ledger"
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/AccountBook" },
+      "description": "Per-user Talikhata business and work books"
+    },
+    "/users/{userId}/bookEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/BookEntry" },
+      "description": "Per-user entries inside Talikhata books"
+    },
+    "/users/{userId}/savings/{savingId}": {
+      "schema": { "$ref": "#/entities/SavingsAccount" },
+      "description": "Per-user savings vault accounts (Bank, DPS/FDR, Gold, MFS, Cash, Investments)"
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryItem" },
+      "description": "Per-user categories"
+    },
+    "/users/{userId}/savedItems/{itemId}": {
+      "schema": { "$ref": "#/entities/SavedItemPreset" },
+      "description": "Per-user saved budget item presets"
     }
   }
 }

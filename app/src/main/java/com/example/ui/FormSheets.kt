@@ -7,9 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -102,7 +101,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FullPageFormScaffold(
+internal fun FullPageFormScaffold(
     title: String,
     subtitle: String,
     icon: ImageVector,
@@ -114,18 +113,18 @@ private fun FullPageFormScaffold(
     content: @Composable (PaddingValues) -> Unit
 ) {
     BackHandler { onDismiss() }
-    val blockerInteraction = remember { MutableInteractionSource() }
 
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(interactionSource = blockerInteraction, indication = null, onClick = {})
+            .blockBackgroundTouches()
             .statusBarsPadding()
             .navigationBarsPadding(),
         color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -215,7 +214,7 @@ private fun FullPageFormScaffold(
 }
 
 @Composable
-private fun QuickAmountStrip(
+internal fun QuickAmountStrip(
     currency: CurrencyCode,
     currentInput: String,
     onAmountChange: (String) -> Unit
@@ -247,7 +246,7 @@ private fun QuickAmountStrip(
 }
 
 @Composable
-private fun ChannelSelectorCards(
+internal fun ChannelSelectorCards(
     channel: PaymentChannel,
     strings: com.example.util.LocalizedStrings,
     onSelect: (PaymentChannel) -> Unit
@@ -365,7 +364,6 @@ fun TransactionEditorSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .hideKeyboardOnScroll()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -547,8 +545,10 @@ fun TransactionEditorSheet(
                 label = { Text(strings.note) },
                 minLines = 2,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("tx_note_input")
             )
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -600,18 +600,35 @@ fun LoanEditorSheet(
     val submit: () -> Unit = {
         if (personName.isNotBlank() && parsedAmt > 0.0) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            val amtBdt = CurrencyFormatter.toBdt(parsedAmt, currency)
             val base = existing ?: LoanRecord()
+            val updatedHistory = if (existing != null) {
+                existing.history + com.example.model.AccountHistoryEntry(
+                    id = java.util.UUID.randomUUID().toString(),
+                    deltaType = com.example.model.AccountDeltaType.EDITED.name,
+                    amountBdt = amtBdt,
+                    channel = channel.name,
+                    note = note.trim().ifBlank { "Updated record" },
+                    timeMillis = System.currentTimeMillis()
+                )
+            } else {
+                base.history
+            }
+            val nowSettled = if (existing != null) base.paidAmountBdt >= amtBdt - 0.01 else false
             onSave(
                 base.copy(
                     direction = direction.name,
                     personName = personName.trim(),
                     personPhone = personPhone.trim().takeIf { it.isNotBlank() },
-                    amountBdt = CurrencyFormatter.toBdt(parsedAmt, currency),
+                    amountBdt = amtBdt,
+                    paidAmountBdt = base.paidAmountBdt.coerceAtMost(amtBdt),
                     channel = channel.name,
+                    settled = nowSettled,
                     dueTimeMillis = dueTimeMillis,
                     reminderMinutesBefore = reminderMinutes.toLong(),
-                    reminderEnabled = reminderEnabled,
-                    note = note
+                    reminderEnabled = if (nowSettled) false else reminderEnabled,
+                    note = note,
+                    history = updatedHistory
                 )
             )
             onDismiss()
@@ -631,7 +648,6 @@ fun LoanEditorSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .hideKeyboardOnScroll()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -784,8 +800,10 @@ fun LoanEditorSheet(
                 label = { Text(strings.note) },
                 minLines = 2,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("loan_note_input")
             )
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -840,6 +858,20 @@ fun ShopEditorSheet(
             val amtBdt = CurrencyFormatter.toBdt(parsedAmt, currency)
             val isDue = entryType == ShopEntryType.DUE
             val base = existing ?: ShopEntry()
+            val updatedHistory = if (existing != null) {
+                existing.history + com.example.model.AccountHistoryEntry(
+                    id = java.util.UUID.randomUUID().toString(),
+                    deltaType = com.example.model.AccountDeltaType.EDITED.name,
+                    amountBdt = amtBdt,
+                    channel = channel.name,
+                    note = itemSummary.trim().ifBlank { note.trim().ifBlank { "Updated account" } },
+                    timeMillis = System.currentTimeMillis()
+                )
+            } else {
+                base.history
+            }
+            val updatedPaid = if (isDue) base.paidAmountBdt.coerceAtMost(amtBdt) else amtBdt
+            val nowSettled = if (isDue) updatedPaid >= amtBdt - 0.01 else true
             onSave(
                 base.copy(
                     entryType = entryType.name,
@@ -847,13 +879,14 @@ fun ShopEditorSheet(
                     customerPhone = customerPhone.trim().takeIf { it.isNotBlank() },
                     itemSummary = itemSummary.trim(),
                     amountBdt = amtBdt,
-                    paidAmountBdt = if (isDue) base.paidAmountBdt else amtBdt,
+                    paidAmountBdt = updatedPaid,
                     channel = channel.name,
-                    settled = if (isDue) base.settled else true,
+                    settled = nowSettled,
                     dueTimeMillis = dueTimeMillis,
                     reminderMinutesBefore = reminderMinutes.toLong(),
-                    reminderEnabled = isDue && reminderEnabled,
-                    note = note
+                    reminderEnabled = isDue && reminderEnabled && !nowSettled,
+                    note = note,
+                    history = updatedHistory
                 )
             )
             onDismiss()
@@ -873,7 +906,6 @@ fun ShopEditorSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .hideKeyboardOnScroll()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1027,8 +1059,10 @@ fun ShopEditorSheet(
                 label = { Text(strings.note) },
                 minLines = 2,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("shop_note_input")
             )
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

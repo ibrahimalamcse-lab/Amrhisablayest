@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.WarningAmber
@@ -11,68 +12,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLanguage
 import com.example.util.AppStrings
-import kotlin.math.abs
 
 /**
- * Automatically hides the soft keyboard and clears text field focus
- * only when the user intentionally drags vertically past a 36.dp threshold,
- * preventing accidental collapse from tap jitter or horizontal table scrolling.
+ * Consumes unconsumed background taps on full-screen overlays without adding a
+ * FocusableNode (unlike Modifier.clickable), so focused text inputs never lose focus.
  */
-fun Modifier.hideKeyboardOnScroll(): Modifier = composed {
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val thresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
-    val connection = remember(keyboardController, focusManager, thresholdPx) {
-        object : NestedScrollConnection {
-            private var accumulatedVertical = 0f
-            private var lastSign = 0
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    val absY = abs(available.y)
-                    val absX = abs(available.x)
-                    if (absY > absX * 1.5f && absY > 2f) {
-                        val sign = if (available.y > 0f) 1 else -1
-                        if (lastSign != 0 && sign != lastSign) {
-                            accumulatedVertical = 0f
-                        }
-                        lastSign = sign
-                        accumulatedVertical += absY
-                        if (accumulatedVertical >= thresholdPx) {
-                            keyboardController?.hide()
-                            focusManager.clearFocus(force = true)
-                            accumulatedVertical = 0f
-                        }
-                    } else if (absX > absY) {
-                        accumulatedVertical = 0f
-                    }
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                accumulatedVertical = 0f
-                lastSign = 0
-                return Velocity.Zero
-            }
-        }
-    }
-    this.nestedScroll(connection)
+fun Modifier.blockBackgroundTouches(): Modifier = pointerInput(Unit) {
+    detectTapGestures { }
 }
 
 @Composable

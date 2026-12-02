@@ -1,13 +1,19 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,19 +30,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,6 +61,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -61,20 +79,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.AccountBook
 import com.example.model.AppLanguage
+import com.example.model.BookEntry
+import com.example.model.BudgetPlan
 import com.example.model.CurrencyCode
 import com.example.model.FinanceTransaction
+import com.example.model.LoanRecord
 import com.example.model.PaymentChannel
+import com.example.model.SavingsAccount
+import com.example.model.ShopEntry
 import com.example.model.TxType
 import com.example.model.UiState
 import com.example.ui.theme.expenseAccentColor
@@ -84,6 +111,13 @@ import com.example.util.AppStrings
 import com.example.util.CurrencyFormatter
 import com.example.viewmodel.SummaryMetrics
 
+private data class SpeedDialEntry(
+    val option: QuickAddOption,
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
@@ -91,12 +125,30 @@ fun HomeScreen(
     currency: CurrencyCode,
     metrics: SummaryMetrics,
     transactionsState: UiState<List<FinanceTransaction>>,
+    totalSavingsVaultBdt: Double = 0.0,
+    booksCount: Int = 0,
+    budgets: List<BudgetPlan> = emptyList(),
+    shopEntries: List<ShopEntry> = emptyList(),
+    savingsAccounts: List<SavingsAccount> = emptyList(),
+    books: List<AccountBook> = emptyList(),
+    bookEntries: List<BookEntry> = emptyList(),
+    loans: List<LoanRecord> = emptyList(),
     swipeToDeleteEnabled: Boolean = true,
-    onOpenQuickHub: () -> Unit,
+    hideAmounts: Boolean = false,
+    blurLevelDp: Float = 12f,
+    speedDialExpanded: Boolean = false,
+    onToggleSpeedDial: () -> Unit = {},
+    onToggleHideAmounts: () -> Unit = {},
+    onSpeedDialAction: (QuickAddOption) -> Unit = {},
     onOpenVoice: () -> Unit,
+    onOpenPhotoScan: () -> Unit = {},
     onAddTransaction: (TxType) -> Unit,
     onNavigateBudgets: () -> Unit,
     onNavigateLedger: () -> Unit,
+    onNavigateBooks: () -> Unit = {},
+    onNavigateLoans: () -> Unit = {},
+    onNavigateSavings: () -> Unit = {},
+    onOpenBook: (AccountBook) -> Unit = {},
     onDeleteTransaction: (String) -> Unit,
     onToggleLanguage: () -> Unit
 ) {
@@ -117,141 +169,362 @@ fun HomeScreen(
         Brush.linearGradient(colors = listOf(onSurfaceColor, primaryColor))
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .hideKeyboardOnScroll(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Minimal Matte Top Bar with blended title & '+' Hub icon
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = strings.appTitle,
-                        style = if (darkSurface) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMedium.copy(brush = titleBrush),
-                        color = if (darkSurface) Color.White else Color.Unspecified,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${currency.code} • ${if (language == AppLanguage.BN) currency.nameBn else currency.nameEn}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+    val speedDialEntries = listOf(
+        SpeedDialEntry(QuickAddOption.SCAN_PHOTO, strings.scanPhotoAction, Icons.Default.DocumentScanner, primaryColor),
+        SpeedDialEntry(QuickAddOption.VOICE, strings.voiceCommand, Icons.Default.Mic, primaryColor),
+        SpeedDialEntry(QuickAddOption.INCOME, strings.income, Icons.Default.ArrowDownward, incomeColor),
+        SpeedDialEntry(QuickAddOption.EXPENSE, strings.expense, Icons.Default.ArrowUpward, expenseColor),
+        SpeedDialEntry(QuickAddOption.BUDGET, strings.addBudget, Icons.Default.ShoppingBag, primaryColor),
+        SpeedDialEntry(QuickAddOption.SHOP, strings.addShopEntry, Icons.Default.Storefront, MaterialTheme.colorScheme.secondary),
+        SpeedDialEntry(QuickAddOption.BOOK, strings.createBook, Icons.Default.MenuBook, primaryColor),
+        SpeedDialEntry(QuickAddOption.SAVINGS, strings.addSavings, Icons.Default.Savings, incomeColor),
+        SpeedDialEntry(QuickAddOption.LOAN, strings.addLoan, Icons.Default.AccountBalanceWallet, tertiaryColor),
+        SpeedDialEntry(QuickAddOption.CATEGORY, strings.addCategory, Icons.Default.Category, MaterialTheme.colorScheme.secondary),
+        SpeedDialEntry(QuickAddOption.SAVED_ITEM, strings.addSavedItem, Icons.Default.BookmarkAdd, tertiaryColor)
+    )
+
+    val animatedBlurRadius by animateDpAsState(
+        targetValue = if (speedDialExpanded) blurLevelDp.coerceIn(0f, 30f).dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "home_plus_blur"
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (animatedBlurRadius > 0.dp) {
+                        Modifier.blur(
+                            radius = animatedBlurRadius,
+                            edgeTreatment = BlurredEdgeTreatment.Rectangle
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Minimal Matte Top Bar with Voice IconButton & Side-Speed-Dial '+' Button
+            item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AssistChip(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleLanguage()
-                        },
-                        label = { Text(if (language == AppLanguage.BN) "EN" else "বাংলা", maxLines = 1) },
-                        modifier = Modifier.testTag("home_lang_toggle")
-                    )
-                    FilledIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenQuickHub()
-                        },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.size(48.dp).testTag("home_plus_hub_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = strings.quickAddTitle,
-                            modifier = Modifier.size(24.dp)
+                    Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                        Text(
+                            text = strings.appTitle,
+                            style = if (darkSurface) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMedium.copy(brush = titleBrush),
+                            color = if (darkSurface) Color.White else Color.Unspecified,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = "${currency.code} • ${if (language == AppLanguage.BN) currency.nameBn else currency.nameEn}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenVoice()
+                            },
+                            modifier = Modifier.size(48.dp).testTag("tab_voice_button_0")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = strings.voiceCommand,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        AssistChip(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleLanguage()
+                            },
+                            label = { Text(if (language == AppLanguage.BN) "EN" else "বাংলা", maxLines = 1) },
+                            modifier = Modifier.testTag("home_lang_toggle")
+                        )
+                        FilledIconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSpeedDial()
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.size(48.dp).testTag("home_plus_hub_button")
+                        ) {
+                            Icon(
+                                imageVector = if (speedDialExpanded) Icons.Default.Close else Icons.Default.Add,
+                                contentDescription = strings.quickAddTitle,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Matte High-Contrast Hero Summary Card with blended savings value
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+            // Matte High-Contrast Hero Summary Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = strings.savings,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleHideAmounts()
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("home_toggle_hide_money")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (hideAmounts) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (hideAmounts) strings.showAmountsAction else strings.hideAmountsAction,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                AnimatedContent(
+                                    targetState = CurrencyFormatter.formatOrMask(metrics.savingsBdt, currency, hideAmounts),
+                                    transitionSpec = { fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith fadeOut() },
+                                    label = "savings_anim"
+                                ) { valText ->
+                                    Text(
+                                        text = valText,
+                                        style = if (darkSurface) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displaySmall.copy(brush = savingsBrush),
+                                        color = if (darkSurface) Color.White else Color.Unspecified,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_voice_chip"),
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenVoice()
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = strings.voiceCommand,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.voiceCommand,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            FilledTonalIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenPhotoScan()
+                                },
+                                modifier = Modifier.size(48.dp).testTag("home_scan_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DocumentScanner,
+                                    contentDescription = strings.scanPhotoAction,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            MatteSummaryPill(
+                                label = strings.income,
+                                value = CurrencyFormatter.formatOrMask(metrics.incomeBdt, currency, hideAmounts),
+                                icon = Icons.Default.ArrowDownward,
+                                accent = incomeColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MatteSummaryPill(
+                                label = strings.expense,
+                                value = CurrencyFormatter.formatOrMask(metrics.expenseBdt, currency, hideAmounts),
+                                icon = Icons.Default.ArrowUpward,
+                                accent = expenseColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Matte Payment Channels: Cash, Bank, MFS
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChannelBalanceCard(
+                        title = strings.cash,
+                        amount = CurrencyFormatter.formatOrMask(metrics.channels.cashNetBdt, currency, hideAmounts),
+                        icon = Icons.Default.Payments,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ChannelBalanceCard(
+                        title = strings.bank,
+                        amount = CurrencyFormatter.formatOrMask(metrics.channels.bankNetBdt, currency, hideAmounts),
+                        icon = Icons.Default.AccountBalance,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ChannelBalanceCard(
+                        title = strings.mfs,
+                        amount = CurrencyFormatter.formatOrMask(metrics.channels.mfsNetBdt, currency, hideAmounts),
+                        icon = Icons.Default.PhoneAndroid,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Responsive Quick Action Strip
+            item {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = 3
+                ) {
+                    FilledTonalButton(
+                        onClick = { onAddTransaction(TxType.INCOME) },
+                        modifier = Modifier.weight(1f).testTag("home_add_income_button"),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp), tint = incomeColor)
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.income, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    FilledTonalButton(
+                        onClick = { onAddTransaction(TxType.EXPENSE) },
+                        modifier = Modifier.weight(1f).testTag("home_add_tx_button"),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp), tint = expenseColor)
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.expense, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    FilledTonalButton(
+                        onClick = onToggleSpeedDial,
+                        modifier = Modifier.weight(1f).testTag("home_all_options_button"),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (language == AppLanguage.BN) "সব" else "More", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            // Matte Shortcuts: Budgets, Talikhata Books & Khata, and Savings Vault
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = strings.savings,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            AnimatedContent(
-                                targetState = CurrencyFormatter.format(metrics.savingsBdt, currency),
-                                transitionSpec = { fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith fadeOut() },
-                                label = "savings_anim"
-                            ) { valText ->
+                        Surface(
+                            onClick = onNavigateBudgets,
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = valText,
-                                    style = if (darkSurface) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displaySmall.copy(brush = savingsBrush),
-                                    color = if (darkSurface) Color.White else Color.Unspecified,
-                                    fontWeight = FontWeight.Bold,
+                                    strings.navBudgets,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("home_voice_chip"),
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenVoice()
-                            }
+                            onClick = onNavigateBooks,
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Mic,
-                                    contentDescription = strings.voiceCommand,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = strings.voiceCommand,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        strings.booksTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        if (language == AppLanguage.BN) "$booksCount টি বই" else "$booksCount Active",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -260,223 +533,237 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        MatteSummaryPill(
-                            label = strings.income,
-                            value = CurrencyFormatter.format(metrics.incomeBdt, currency),
-                            icon = Icons.Default.ArrowDownward,
-                            accent = incomeColor,
-                            modifier = Modifier.weight(1f)
-                        )
-                        MatteSummaryPill(
-                            label = strings.expense,
-                            value = CurrencyFormatter.format(metrics.expenseBdt, currency),
-                            icon = Icons.Default.ArrowUpward,
-                            accent = expenseColor,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Matte Payment Channels: Cash, Bank, MFS
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ChannelBalanceCard(
-                    title = strings.cash,
-                    amount = CurrencyFormatter.format(metrics.channels.cashNetBdt, currency),
-                    icon = Icons.Default.Payments,
-                    modifier = Modifier.weight(1f)
-                )
-                ChannelBalanceCard(
-                    title = strings.bank,
-                    amount = CurrencyFormatter.format(metrics.channels.bankNetBdt, currency),
-                    icon = Icons.Default.AccountBalance,
-                    modifier = Modifier.weight(1f)
-                )
-                ChannelBalanceCard(
-                    title = strings.mfs,
-                    amount = CurrencyFormatter.format(metrics.channels.mfsNetBdt, currency),
-                    icon = Icons.Default.PhoneAndroid,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Responsive Quick Action Strip (FlowRow prevents overlap on smaller fonts/scales)
-        item {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow = 3
-            ) {
-                FilledTonalButton(
-                    onClick = { onAddTransaction(TxType.INCOME) },
-                    modifier = Modifier.weight(1f).testTag("home_add_income_button"),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp), tint = incomeColor)
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.income, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                FilledTonalButton(
-                    onClick = { onAddTransaction(TxType.EXPENSE) },
-                    modifier = Modifier.weight(1f).testTag("home_add_tx_button"),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp), tint = expenseColor)
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.expense, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                FilledTonalButton(
-                    onClick = onOpenQuickHub,
-                    modifier = Modifier.weight(1f).testTag("home_all_options_button"),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (language == AppLanguage.BN) "সব" else "More", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-
-        // Matte Shortcuts to Budgets & Loans/Shop
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    onClick = onNavigateBudgets,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            strings.navBudgets,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onNavigateLedger,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            strings.navLedger,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // Recent Transactions Header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = strings.recentTransactions,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (swipeToDeleteEnabled) {
-                    Text(
-                        text = if (language == AppLanguage.BN) "বামে সোয়াইপ: মুছুন" else "Swipe left: delete",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        when (transactionsState) {
-            is UiState.Loading -> {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-            }
-            is UiState.Error -> {
-                item {
-                    Text(transactionsState.message, color = MaterialTheme.colorScheme.error)
-                }
-            }
-            is UiState.Success -> {
-                val list = transactionsState.data
-                if (list.isEmpty()) {
-                    item {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            onClick = onNavigateLedger,
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = strings.noTransactions,
-                                modifier = Modifier.padding(20.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    strings.shopTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onNavigateSavings,
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Savings, contentDescription = null, tint = incomeColor)
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        strings.navSavings,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        CurrencyFormatter.formatOrMask(totalSavingsVaultBdt, currency, hideAmounts),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = incomeColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expandable & Collapsible All Folders Directory (Budgets, Accounts, Books, Loans)
+            item {
+                HomeFoldersDirectory(
+                    language = language,
+                    currency = currency,
+                    hideAmounts = hideAmounts,
+                    budgets = budgets,
+                    shopEntries = shopEntries,
+                    savingsAccounts = savingsAccounts,
+                    books = books,
+                    bookEntries = bookEntries,
+                    loans = loans,
+                    onOpenBudgets = onNavigateBudgets,
+                    onOpenShop = onNavigateLedger,
+                    onOpenSavings = onNavigateSavings,
+                    onOpenBooks = onNavigateBooks,
+                    onOpenBook = onOpenBook,
+                    onOpenLoans = onNavigateLoans
+                )
+            }
+
+            // Recent Transactions Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.recentTransactions,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (swipeToDeleteEnabled) {
+                        Text(
+                            text = if (language == AppLanguage.BN) "বামে সোয়াইপ: মুছুন" else "Swipe left: delete",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            when (transactionsState) {
+                is UiState.Loading -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+                is UiState.Error -> {
+                    item {
+                        Text(transactionsState.message, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                is UiState.Success -> {
+                    val list = transactionsState.data
+                    if (list.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = strings.noTransactions,
+                                    modifier = Modifier.padding(20.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(list.take(25), key = { it.id }) { tx ->
+                            SwipeableTransactionCard(
+                                tx = tx,
+                                language = language,
+                                currency = currency,
+                                hideAmounts = hideAmounts,
+                                swipeToDeleteEnabled = swipeToDeleteEnabled,
+                                expenseColor = expenseColor,
+                                onRequestDelete = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    pendingDeleteTx = tx
+                                }
                             )
                         }
                     }
-                } else {
-                    items(list.take(25), key = { it.id }) { tx ->
-                        SwipeableTransactionCard(
-                            tx = tx,
-                            language = language,
-                            currency = currency,
-                            swipeToDeleteEnabled = swipeToDeleteEnabled,
-                            expenseColor = expenseColor,
-                            onRequestDelete = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                pendingDeleteTx = tx
-                            }
-                        )
+                }
+            }
+
+            item { Spacer(Modifier.height(76.dp)) }
+        }
+
+        // Right-Side IconButton Speed Dial populated by Home '+' icon
+        if (speedDialExpanded) {
+            BackHandler { onToggleSpeedDial() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (blurLevelDp > 0f) 0.28f else 0.36f))
+                    .pointerInput(Unit) {
+                        detectTapGestures { onToggleSpeedDial() }
+                    }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = speedDialExpanded,
+            enter = fadeIn() + slideInVertically { -it / 6 },
+            exit = fadeOut() + slideOutVertically { -it / 6 },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 68.dp, end = 16.dp, bottom = 84.dp)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                speedDialEntries.forEach { entry ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSpeedDialAction(entry.option)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSpeedDialAction(entry.option)
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = entry.tint
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("speed_dial_${entry.option.name.lowercase()}")
+                        ) {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = entry.label,
+                                tint = entry.tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             }
         }
-
-        item { Spacer(Modifier.height(76.dp)) }
     }
 
     if (pendingDeleteTx != null) {
         val target = pendingDeleteTx!!
         ConfirmDeleteDialog(
             language = language,
-            itemLabel = "${target.category} (${CurrencyFormatter.format(target.amountBdt, currency)})",
+            itemLabel = "${target.category} (${CurrencyFormatter.formatOrMask(target.amountBdt, currency, hideAmounts)})",
             onConfirm = {
                 onDeleteTransaction(target.id)
                 pendingDeleteTx = null
@@ -575,6 +862,7 @@ private fun SwipeableTransactionCard(
     tx: FinanceTransaction,
     language: AppLanguage,
     currency: CurrencyCode,
+    hideAmounts: Boolean,
     swipeToDeleteEnabled: Boolean,
     expenseColor: Color,
     onRequestDelete: () -> Unit,
@@ -585,7 +873,6 @@ private fun SwipeableTransactionCard(
             if (swipeToDeleteEnabled && value == SwipeToDismissBoxValue.EndToStart) {
                 onRequestDelete()
             }
-            // Always snap back until the user confirms deletion in the dialog
             false
         },
         positionalThreshold = { totalDistance -> totalDistance * 0.30f }
@@ -615,6 +902,7 @@ private fun SwipeableTransactionCard(
             tx = tx,
             language = language,
             currency = currency,
+            hideAmounts = hideAmounts,
             onDelete = onRequestDelete
         )
     }
@@ -625,6 +913,7 @@ fun TransactionRowCard(
     tx: FinanceTransaction,
     language: AppLanguage,
     currency: CurrencyCode,
+    hideAmounts: Boolean = false,
     onDelete: () -> Unit
 ) {
     val isIncome = tx.txTypeEnum() == TxType.INCOME
@@ -687,7 +976,11 @@ fun TransactionRowCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = (if (isIncome) "+" else "-") + CurrencyFormatter.format(tx.amountBdt, currency),
+                    text = if (hideAmounts) {
+                        (if (isIncome) "+" else "-") + CurrencyFormatter.maskAmount(currency)
+                    } else {
+                        (if (isIncome) "+" else "-") + CurrencyFormatter.format(tx.amountBdt, currency)
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = amountColor,
                     fontWeight = FontWeight.Bold,

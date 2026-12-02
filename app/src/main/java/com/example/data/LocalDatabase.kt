@@ -12,6 +12,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.model.AccountBook
+import com.example.model.AccountHistoryEntry
+import com.example.model.BookEntry
 import com.example.model.BudgetItem
 import com.example.model.BudgetPlan
 import com.example.model.CategoryItem
@@ -19,6 +22,7 @@ import com.example.model.FinanceTransaction
 import com.example.model.LoanRecord
 import com.example.model.PaymentChannel
 import com.example.model.SavedItemPreset
+import com.example.model.SavingsAccount
 import com.example.model.ShopEntry
 import com.example.model.TxType
 import kotlinx.coroutines.flow.Flow
@@ -66,7 +70,8 @@ data class LoanEntity(
     val dueTimeMillis: Long,
     val reminderMinutesBefore: Long,
     val reminderEnabled: Boolean,
-    val note: String
+    val note: String,
+    val historyJson: String = "[]"
 )
 
 @Entity(tableName = "shop_entries")
@@ -83,7 +88,8 @@ data class ShopEntryEntity(
     val dueTimeMillis: Long,
     val reminderMinutesBefore: Long,
     val reminderEnabled: Boolean,
-    val note: String
+    val note: String,
+    val historyJson: String = "[]"
 )
 
 @Entity(tableName = "categories")
@@ -99,6 +105,49 @@ data class SavedItemEntity(
     val name: String,
     val defaultCategory: String,
     val lastPriceBdt: Double
+)
+
+@Entity(tableName = "account_books")
+data class AccountBookEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val bookType: String,
+    val description: String,
+    val archived: Boolean,
+    val updatedMillis: Long
+)
+
+@Entity(tableName = "book_entries")
+data class BookEntryEntity(
+    @PrimaryKey val id: String,
+    val bookId: String,
+    val entryType: String,
+    val titleOrPerson: String,
+    val phone: String?,
+    val amountBdt: Double,
+    val paidAmountBdt: Double,
+    val settled: Boolean,
+    val channel: String,
+    val note: String,
+    val entryTimeMillis: Long,
+    val historyJson: String
+)
+
+@Entity(tableName = "savings_accounts")
+data class SavingsAccountEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val category: String,
+    val institution: String,
+    val accountNumber: String,
+    val balanceBdt: Double,
+    val targetBdt: Double,
+    val goldQuantity: Double,
+    val goldUnit: String,
+    val interestRateNote: String,
+    val note: String,
+    val updatedMillis: Long,
+    val historyJson: String
 )
 
 @Dao
@@ -168,6 +217,39 @@ interface FinanceDao {
 
     @Query("DELETE FROM saved_items WHERE id = :id")
     suspend fun deleteSavedItem(id: String)
+
+    @Query("SELECT * FROM account_books ORDER BY archived ASC, updatedMillis DESC")
+    fun observeBooks(): Flow<List<AccountBookEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBook(item: AccountBookEntity)
+
+    @Query("DELETE FROM account_books WHERE id = :id")
+    suspend fun deleteBook(id: String)
+
+    @Query("SELECT * FROM book_entries ORDER BY entryTimeMillis DESC")
+    fun observeBookEntries(): Flow<List<BookEntryEntity>>
+
+    @Query("SELECT * FROM book_entries WHERE bookId = :bookId")
+    suspend fun getBookEntriesByBook(bookId: String): List<BookEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookEntry(item: BookEntryEntity)
+
+    @Query("DELETE FROM book_entries WHERE id = :id")
+    suspend fun deleteBookEntry(id: String)
+
+    @Query("DELETE FROM book_entries WHERE bookId = :bookId")
+    suspend fun deleteBookEntriesForBook(bookId: String)
+
+    @Query("SELECT * FROM savings_accounts ORDER BY updatedMillis DESC")
+    fun observeSavings(): Flow<List<SavingsAccountEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSavings(item: SavingsAccountEntity)
+
+    @Query("DELETE FROM savings_accounts WHERE id = :id")
+    suspend fun deleteSavings(id: String)
 }
 
 @Database(
@@ -177,9 +259,12 @@ interface FinanceDao {
         LoanEntity::class,
         ShopEntryEntity::class,
         CategoryEntity::class,
-        SavedItemEntity::class
+        SavedItemEntity::class,
+        AccountBookEntity::class,
+        BookEntryEntity::class,
+        SavingsAccountEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AmarHishabDatabase : RoomDatabase() {
@@ -205,6 +290,65 @@ abstract class AmarHishabDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `historyJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `shop_entries` ADD COLUMN `historyJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `account_books` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `bookType` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `archived` INTEGER NOT NULL,
+                        `updatedMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `book_entries` (
+                        `id` TEXT NOT NULL,
+                        `bookId` TEXT NOT NULL,
+                        `entryType` TEXT NOT NULL,
+                        `titleOrPerson` TEXT NOT NULL,
+                        `phone` TEXT,
+                        `amountBdt` REAL NOT NULL,
+                        `paidAmountBdt` REAL NOT NULL,
+                        `settled` INTEGER NOT NULL,
+                        `channel` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `entryTimeMillis` INTEGER NOT NULL,
+                        `historyJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `savings_accounts` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `institution` TEXT NOT NULL,
+                        `accountNumber` TEXT NOT NULL,
+                        `balanceBdt` REAL NOT NULL,
+                        `targetBdt` REAL NOT NULL,
+                        `goldQuantity` REAL NOT NULL,
+                        `goldUnit` TEXT NOT NULL,
+                        `interestRateNote` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `updatedMillis` INTEGER NOT NULL,
+                        `historyJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AmarHishabDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -212,7 +356,7 @@ abstract class AmarHishabDatabase : RoomDatabase() {
                     AmarHishabDatabase::class.java,
                     "amar_hishab_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -262,15 +406,25 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
             list.map { CategoryItem(it.id, it.name, it.txType) }
         }
 
-    suspend fun addCategory(name: String, txType: TxType) {
+    suspend fun addCategory(name: String, txType: TxType): CategoryItem? {
         val clean = name.trim().take(64)
-        if (clean.isBlank()) return
+        if (clean.isBlank()) return null
         val existing = dao.getAllCategoriesOnce().firstOrNull {
             it.name.equals(clean, ignoreCase = true) && it.txType == txType.name
         }
-        if (existing == null) {
-            dao.upsertCategory(CategoryEntity(UUID.randomUUID().toString(), clean, txType.name))
+        if (existing != null) {
+            return CategoryItem(existing.id, existing.name, existing.txType)
         }
+        val entity = CategoryEntity(UUID.randomUUID().toString(), clean, txType.name)
+        dao.upsertCategory(entity)
+        return CategoryItem(entity.id, entity.name, entity.txType)
+    }
+
+    suspend fun upsertCategoryExact(cat: CategoryItem) {
+        val cleanName = cat.name.trim().take(64)
+        if (cleanName.isBlank()) return
+        val id = cat.id.ifBlank { UUID.randomUUID().toString() }
+        dao.upsertCategory(CategoryEntity(id, cleanName, cat.txType))
     }
 
     suspend fun deleteCategory(id: String) {
@@ -282,42 +436,46 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
             list.map { SavedItemPreset(it.id, it.name, it.defaultCategory, it.lastPriceBdt) }
         }
 
-    suspend fun saveItemPreset(name: String, defaultCategory: String, lastPriceBdt: Double) {
+    suspend fun saveItemPreset(name: String, defaultCategory: String, lastPriceBdt: Double): SavedItemPreset? {
         val cleanName = name.trim().take(80)
-        if (cleanName.isBlank()) return
+        if (cleanName.isBlank()) return null
         val cleanCat = defaultCategory.trim().ifBlank { "General" }.take(64)
         val existing = dao.getAllSavedItemsOnce().firstOrNull {
             it.name.equals(cleanName, ignoreCase = true)
         }
         val id = existing?.id ?: UUID.randomUUID().toString()
         val resolvedPrice = if (lastPriceBdt > 0.0) lastPriceBdt else (existing?.lastPriceBdt ?: 0.0)
+        val resolvedName = existing?.name ?: cleanName
         dao.upsertSavedItem(
             SavedItemEntity(
                 id = id,
-                name = existing?.name ?: cleanName,
+                name = resolvedName,
                 defaultCategory = cleanCat,
                 lastPriceBdt = resolvedPrice
             )
         )
+        return SavedItemPreset(id, resolvedName, cleanCat, resolvedPrice)
     }
 
-    suspend fun upsertSavedItemPreset(preset: SavedItemPreset) {
+    suspend fun upsertSavedItemPreset(preset: SavedItemPreset): SavedItemPreset? {
         val cleanName = preset.name.trim().take(80)
-        if (cleanName.isBlank()) return
+        if (cleanName.isBlank()) return null
         val cleanCat = preset.defaultCategory.trim().ifBlank { "General" }.take(64)
         val id = preset.id.ifBlank {
             dao.getAllSavedItemsOnce().firstOrNull {
                 it.name.equals(cleanName, ignoreCase = true)
             }?.id ?: UUID.randomUUID().toString()
         }
+        val price = preset.lastPriceBdt.coerceAtLeast(0.0)
         dao.upsertSavedItem(
             SavedItemEntity(
                 id = id,
                 name = cleanName,
                 defaultCategory = cleanCat,
-                lastPriceBdt = preset.lastPriceBdt.coerceAtLeast(0.0)
+                lastPriceBdt = price
             )
         )
+        return SavedItemPreset(id, cleanName, cleanCat, price)
     }
 
     suspend fun deleteSavedItem(id: String) {
@@ -395,22 +553,25 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
         return id
     }
 
-    suspend fun settleBudgetToExpense(
+    suspend fun settleBudget(
         budget: BudgetPlan,
         actualAmountBdt: Double,
-        channel: PaymentChannel
-    ): Pair<String, String> {
-        val txId = saveTransaction(
-            FinanceTransaction(
-                type = TxType.EXPENSE.name,
-                amountBdt = actualAmountBdt,
-                category = budget.budgetTypeEnum().labelEn,
-                channel = channel.name,
-                note = "${budget.title} (${budget.items.size} items)",
-                txTimeMillis = System.currentTimeMillis(),
-                linkedBudgetId = budget.id
+        channel: PaymentChannel,
+        addToMainAccount: Boolean = true
+    ): Pair<String, String?> {
+        val txId = if (addToMainAccount) {
+            saveTransaction(
+                FinanceTransaction(
+                    type = TxType.EXPENSE.name,
+                    amountBdt = actualAmountBdt,
+                    category = budget.budgetTypeEnum().labelEn,
+                    channel = channel.name,
+                    note = "${budget.title} (${budget.items.size} items)",
+                    txTimeMillis = System.currentTimeMillis(),
+                    linkedBudgetId = budget.id
+                )
             )
-        )
+        } else null
         val updatedItems = budget.items.map { it.copy(purchased = true) }
         val budgetId = saveBudget(
             budget.copy(
@@ -440,7 +601,8 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
                     dueTimeMillis = it.dueTimeMillis,
                     reminderMinutesBefore = it.reminderMinutesBefore,
                     reminderEnabled = it.reminderEnabled,
-                    note = it.note
+                    note = it.note,
+                    history = parseHistoryJson(it.historyJson)
                 )
             }
         }
@@ -453,14 +615,15 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
                 direction = loan.direction,
                 personName = loan.personName,
                 personPhone = loan.personPhone,
-                amountBdt = loan.amountBdt,
-                paidAmountBdt = loan.paidAmountBdt,
+                amountBdt = loan.amountBdt.coerceAtLeast(0.0),
+                paidAmountBdt = loan.paidAmountBdt.coerceAtLeast(0.0),
                 channel = loan.channel,
                 settled = loan.settled,
                 dueTimeMillis = loan.dueTimeMillis,
                 reminderMinutesBefore = loan.reminderMinutesBefore,
                 reminderEnabled = loan.reminderEnabled,
-                note = loan.note
+                note = loan.note,
+                historyJson = serializeHistoryJson(loan.history)
             )
         )
         return id
@@ -484,7 +647,8 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
                     dueTimeMillis = it.dueTimeMillis,
                     reminderMinutesBefore = it.reminderMinutesBefore,
                     reminderEnabled = it.reminderEnabled,
-                    note = it.note
+                    note = it.note,
+                    history = parseHistoryJson(it.historyJson)
                 )
             }
         }
@@ -498,20 +662,145 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
                 customerName = entry.customerName,
                 customerPhone = entry.customerPhone,
                 itemSummary = entry.itemSummary,
-                amountBdt = entry.amountBdt,
-                paidAmountBdt = entry.paidAmountBdt,
+                amountBdt = entry.amountBdt.coerceAtLeast(0.0),
+                paidAmountBdt = entry.paidAmountBdt.coerceAtLeast(0.0),
                 channel = entry.channel,
                 settled = entry.settled,
                 dueTimeMillis = entry.dueTimeMillis,
                 reminderMinutesBefore = entry.reminderMinutesBefore,
                 reminderEnabled = entry.reminderEnabled,
-                note = entry.note
+                note = entry.note,
+                historyJson = serializeHistoryJson(entry.history)
             )
         )
         return id
     }
 
     suspend fun deleteShopEntry(id: String) = dao.deleteShopEntry(id)
+
+    fun observeBooks(): Flow<List<AccountBook>> =
+        dao.observeBooks().map { list ->
+            list.map {
+                AccountBook(
+                    id = it.id,
+                    name = it.name,
+                    bookType = it.bookType,
+                    description = it.description,
+                    archived = it.archived,
+                    updatedMillis = it.updatedMillis
+                )
+            }
+        }
+
+    suspend fun saveBook(book: AccountBook): String {
+        val id = book.id.ifBlank { UUID.randomUUID().toString() }
+        dao.upsertBook(
+            AccountBookEntity(
+                id = id,
+                name = book.name.trim().ifBlank { "My Book" },
+                bookType = book.bookType,
+                description = book.description.trim(),
+                archived = book.archived,
+                updatedMillis = book.updatedMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        )
+        return id
+    }
+
+    suspend fun deleteBookAndEntries(bookId: String): List<String> {
+        val childIds = dao.getBookEntriesByBook(bookId).map { it.id }
+        dao.deleteBookEntriesForBook(bookId)
+        dao.deleteBook(bookId)
+        return childIds
+    }
+
+    fun observeBookEntries(): Flow<List<BookEntry>> =
+        dao.observeBookEntries().map { list ->
+            list.map {
+                BookEntry(
+                    id = it.id,
+                    bookId = it.bookId,
+                    entryType = it.entryType,
+                    titleOrPerson = it.titleOrPerson,
+                    phone = it.phone,
+                    amountBdt = it.amountBdt,
+                    paidAmountBdt = it.paidAmountBdt,
+                    settled = it.settled,
+                    channel = it.channel,
+                    note = it.note,
+                    entryTimeMillis = it.entryTimeMillis,
+                    history = parseHistoryJson(it.historyJson)
+                )
+            }
+        }
+
+    suspend fun saveBookEntry(entry: BookEntry): String {
+        val id = entry.id.ifBlank { UUID.randomUUID().toString() }
+        dao.upsertBookEntry(
+            BookEntryEntity(
+                id = id,
+                bookId = entry.bookId,
+                entryType = entry.entryType,
+                titleOrPerson = entry.titleOrPerson.trim().ifBlank { "Entry" },
+                phone = entry.phone?.trim()?.takeIf { it.isNotBlank() },
+                amountBdt = entry.amountBdt.coerceAtLeast(0.0),
+                paidAmountBdt = entry.paidAmountBdt.coerceAtLeast(0.0),
+                settled = entry.settled,
+                channel = entry.channel,
+                note = entry.note,
+                entryTimeMillis = entry.entryTimeMillis,
+                historyJson = serializeHistoryJson(entry.history)
+            )
+        )
+        return id
+    }
+
+    suspend fun deleteBookEntry(entryId: String) = dao.deleteBookEntry(entryId)
+
+    fun observeSavings(): Flow<List<SavingsAccount>> =
+        dao.observeSavings().map { list ->
+            list.map {
+                SavingsAccount(
+                    id = it.id,
+                    title = it.title,
+                    category = it.category,
+                    institution = it.institution,
+                    accountNumber = it.accountNumber,
+                    balanceBdt = it.balanceBdt,
+                    targetBdt = it.targetBdt,
+                    goldQuantity = it.goldQuantity,
+                    goldUnit = it.goldUnit,
+                    interestRateNote = it.interestRateNote,
+                    note = it.note,
+                    updatedMillis = it.updatedMillis,
+                    history = parseHistoryJson(it.historyJson)
+                )
+            }
+        }
+
+    suspend fun saveSavings(account: SavingsAccount): String {
+        val id = account.id.ifBlank { UUID.randomUUID().toString() }
+        dao.upsertSavings(
+            SavingsAccountEntity(
+                id = id,
+                title = account.title.trim().ifBlank { "Savings" },
+                category = account.category,
+                institution = account.institution.trim(),
+                accountNumber = account.accountNumber.trim(),
+                balanceBdt = account.balanceBdt.coerceAtLeast(0.0),
+                targetBdt = account.targetBdt.coerceAtLeast(0.0),
+                goldQuantity = account.goldQuantity.coerceAtLeast(0.0),
+                goldUnit = account.goldUnit,
+                interestRateNote = account.interestRateNote.trim(),
+                note = account.note.trim(),
+                updatedMillis = account.updatedMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                historyJson = serializeHistoryJson(account.history)
+            )
+        )
+        return id
+    }
+
+    suspend fun deleteSavings(id: String) = dao.deleteSavings(id)
 
     private fun serializeItemsJson(items: List<BudgetItem>): String {
         val arr = JSONArray()
@@ -520,6 +809,9 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
                 put("name", item.name)
                 put("quantity", item.quantity)
                 put("approxPriceBdt", item.approxPriceBdt)
+                if (item.actualPriceBdt != null) {
+                    put("actualPriceBdt", item.actualPriceBdt)
+                }
                 put("category", item.category)
                 put("purchased", item.purchased)
             })
@@ -531,13 +823,49 @@ class LocalFinanceRepository(private val dao: FinanceDao) {
         val arr = try { JSONArray(raw) } catch (_: Exception) { return emptyList() }
         return (0 until arr.length()).mapNotNull { idx ->
             val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val actualPrice = if (o.has("actualPriceBdt") && !o.isNull("actualPriceBdt")) {
+                o.optDouble("actualPriceBdt", 0.0).coerceAtLeast(0.0)
+            } else null
             BudgetItem(
                 name = o.optString("name", "Item"),
                 quantity = o.optString("quantity", ""),
                 approxPriceBdt = o.optDouble("approxPriceBdt", 0.0),
+                actualPriceBdt = actualPrice,
                 category = o.optString("category", "General"),
                 purchased = o.optBoolean("purchased", false)
             )
+        }
+    }
+
+    companion object {
+        fun serializeHistoryJson(history: List<AccountHistoryEntry>): String {
+            val arr = JSONArray()
+            history.takeLast(200).forEach { h ->
+                arr.put(JSONObject().apply {
+                    put("id", h.id)
+                    put("deltaType", h.deltaType)
+                    put("amountBdt", h.amountBdt)
+                    put("channel", h.channel)
+                    put("note", h.note)
+                    put("timeMillis", h.timeMillis)
+                })
+            }
+            return arr.toString()
+        }
+
+        fun parseHistoryJson(raw: String): List<AccountHistoryEntry> {
+            val arr = try { JSONArray(raw) } catch (_: Exception) { return emptyList() }
+            return (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                AccountHistoryEntry(
+                    id = o.optString("id", ""),
+                    deltaType = o.optString("deltaType", "INITIAL"),
+                    amountBdt = o.optDouble("amountBdt", 0.0),
+                    channel = o.optString("channel", PaymentChannel.CASH.name),
+                    note = o.optString("note", ""),
+                    timeMillis = o.optLong("timeMillis", System.currentTimeMillis())
+                )
+            }
         }
     }
 }

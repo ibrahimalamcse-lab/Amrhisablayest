@@ -36,16 +36,32 @@ service cloud.firestore {
       return channel in ['CASH', 'BANK', 'MFS'];
     }
 
+    function isValidHistoryField(data) {
+      return !('history' in data) || (data.history is list && data.history.size() <= 200);
+    }
+
     // --- Entity Validation Helpers ---
     function isValidUserPreferences(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              data.language in ['EN', 'BN'] &&
-             data.themeStyle in ['EMERALD', 'LEAVES', 'SEA', 'TERRACOTTA', 'SLATE'] &&
+             data.themeStyle in [
+               'EMERALD', 'LEAVES', 'SEA', 'MOUNTAINS', 'DUSK',
+               'TERRACOTTA', 'SLATE', 'ROYAL_VIOLET', 'SUNSET_CORAL',
+               'NEON_AURORA', 'BERRY_ROSE', 'COBALT_GOLD'
+             ] &&
              data.darkMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
              data.fontChoice in ['PLUS_JAKARTA', 'HIND_SILIGURI', 'NOTO_BENGALI', 'PLAYFAIR', 'JETBRAINS_MONO'] &&
+             (data.fontScale is int || data.fontScale is float) && data.fontScale >= 0.85 && data.fontScale <= 1.35 &&
              data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR', 'SAR', 'AED', 'MYR', 'SGD'] &&
              data.biometricEnabled is bool &&
-             data.lastBackupAt is int && data.lastBackupAt >= 0;
+             data.swipeToDeleteEnabled is bool &&
+             data.autoSyncEnabled is bool &&
+             (!('hideHomeAmounts' in data) || data.hideHomeAmounts is bool) &&
+             (!('hideScreenshotAmounts' in data) || data.hideScreenshotAmounts is bool) &&
+             (!('homeBlurLevelDp' in data) || ((data.homeBlurLevelDp is int || data.homeBlurLevelDp is float) && data.homeBlurLevelDp >= 0 && data.homeBlurLevelDp <= 30)) &&
+             data.lastBackupAt is int && data.lastBackupAt >= 0 &&
+             data.lastDriveBackupAt is int && data.lastDriveBackupAt >= 0 &&
+             data.lastCloudSyncAt is int && data.lastCloudSyncAt >= 0;
     }
 
     function isValidFinanceTransaction(data) {
@@ -54,10 +70,10 @@ service cloud.firestore {
              (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
              isValidChannel(data.channel) &&
-             (!('accountLabel' in data) || (data.accountLabel is string && data.accountLabel.size() <= 64)) &&
+             (!('accountLabel' in data) || data.accountLabel == null || (data.accountLabel is string && data.accountLabel.size() <= 64)) &&
              data.note is string && data.note.size() <= 500 &&
              data.txTimeMillis is int && data.txTimeMillis >= 0 &&
-             (!('linkedBudgetId' in data) || (data.linkedBudgetId is string && data.linkedBudgetId.size() <= 128));
+             (!('linkedBudgetId' in data) || data.linkedBudgetId == null || (data.linkedBudgetId is string && data.linkedBudgetId.size() <= 128));
     }
 
     function isValidBudgetPlan(data) {
@@ -66,7 +82,7 @@ service cloud.firestore {
              data.budgetType in ['SHOPPING', 'MONTHLY', 'OTHER'] &&
              isValidChannel(data.channel) &&
              data.settled is bool &&
-             (!('linkedTxId' in data) || (data.linkedTxId is string && data.linkedTxId.size() <= 128)) &&
+             (!('linkedTxId' in data) || data.linkedTxId == null || (data.linkedTxId is string && data.linkedTxId.size() <= 128)) &&
              data.items is list && data.items.size() <= 100 &&
              data.note is string && data.note.size() <= 500;
     }
@@ -75,7 +91,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == request.auth.uid &&
              data.direction in ['BORROWED', 'LENT'] &&
              data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 120 &&
-             (!('personPhone' in data) || (data.personPhone is string && data.personPhone.size() <= 32)) &&
+             (!('personPhone' in data) || data.personPhone == null || (data.personPhone is string && data.personPhone.size() <= 32)) &&
              (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
              (data.paidAmountBdt is int || data.paidAmountBdt is float) && data.paidAmountBdt >= 0 &&
              isValidChannel(data.channel) &&
@@ -83,14 +99,15 @@ service cloud.firestore {
              data.dueTimeMillis is int && data.dueTimeMillis >= 0 &&
              data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 &&
              data.reminderEnabled is bool &&
-             data.note is string && data.note.size() <= 500;
+             data.note is string && data.note.size() <= 500 &&
+             isValidHistoryField(data);
     }
 
     function isValidShopEntry(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              data.entryType in ['CASH_SALE', 'CASH_BUY', 'DUE'] &&
              data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
-             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32)) &&
+             (!('customerPhone' in data) || data.customerPhone == null || (data.customerPhone is string && data.customerPhone.size() <= 32)) &&
              data.itemSummary is string && data.itemSummary.size() <= 300 &&
              (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
              (data.paidAmountBdt is int || data.paidAmountBdt is float) && data.paidAmountBdt >= 0 &&
@@ -99,7 +116,61 @@ service cloud.firestore {
              data.dueTimeMillis is int && data.dueTimeMillis >= 0 &&
              data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 &&
              data.reminderEnabled is bool &&
-             data.note is string && data.note.size() <= 500;
+             data.note is string && data.note.size() <= 500 &&
+             isValidHistoryField(data);
+    }
+
+    function isValidAccountBook(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.bookType in ['BUSINESS', 'SHOP', 'PERSONAL', 'PROJECT', 'AGRICULTURE', 'EVENT', 'OTHER'] &&
+             data.description is string && data.description.size() <= 300 &&
+             data.archived is bool &&
+             data.updatedMillis is int && data.updatedMillis >= 0;
+    }
+
+    function isValidBookEntry(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.bookId is string && data.bookId.size() >= 1 && data.bookId.size() <= 128 &&
+             data.entryType in ['CASH_IN', 'CASH_OUT', 'DUE_GIVEN', 'PAYMENT_RECEIVED'] &&
+             data.titleOrPerson is string && data.titleOrPerson.size() >= 1 && data.titleOrPerson.size() <= 120 &&
+             (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 32)) &&
+             (data.amountBdt is int || data.amountBdt is float) && data.amountBdt >= 0 &&
+             (data.paidAmountBdt is int || data.paidAmountBdt is float) && data.paidAmountBdt >= 0 &&
+             data.settled is bool &&
+             isValidChannel(data.channel) &&
+             data.note is string && data.note.size() <= 500 &&
+             data.entryTimeMillis is int && data.entryTimeMillis >= 0 &&
+             isValidHistoryField(data);
+    }
+
+    function isValidSavingsAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.category in ['BANK', 'DPS_FDR', 'GOLD', 'MFS', 'CASH', 'INVESTMENT', 'OTHER'] &&
+             data.institution is string && data.institution.size() <= 120 &&
+             data.accountNumber is string && data.accountNumber.size() <= 80 &&
+             (data.balanceBdt is int || data.balanceBdt is float) && data.balanceBdt >= 0 &&
+             (data.targetBdt is int || data.targetBdt is float) && data.targetBdt >= 0 &&
+             (data.goldQuantity is int || data.goldQuantity is float) && data.goldQuantity >= 0 &&
+             data.goldUnit in ['NONE', 'VORI', 'ANA', 'GRAM'] &&
+             data.interestRateNote is string && data.interestRateNote.size() <= 120 &&
+             data.note is string && data.note.size() <= 500 &&
+             data.updatedMillis is int && data.updatedMillis >= 0 &&
+             isValidHistoryField(data);
+    }
+
+    function isValidCategoryItem(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 64 &&
+             data.txType in ['INCOME', 'EXPENSE'];
+    }
+
+    function isValidSavedItemPreset(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.defaultCategory is string && data.defaultCategory.size() >= 1 && data.defaultCategory.size() <= 64 &&
+             (data.lastPriceBdt is int || data.lastPriceBdt is float) && data.lastPriceBdt >= 0;
     }
 
     // --- Collection Rules ---
@@ -108,8 +179,8 @@ service cloud.firestore {
       allow get: if isOwner(userId) && isValidId(settingId);
       allow list: if isOwner(userId);
       allow create: if isOwner(userId) && isValidId(settingId) &&
-                       incoming().keys().hasAll(['userId', 'language', 'themeStyle', 'darkMode', 'fontChoice', 'currency', 'biometricEnabled', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'language', 'themeStyle', 'darkMode', 'fontChoice', 'currency', 'biometricEnabled', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['userId', 'language', 'themeStyle', 'darkMode', 'fontChoice', 'fontScale', 'currency', 'biometricEnabled', 'swipeToDeleteEnabled', 'autoSyncEnabled', 'lastBackupAt', 'lastDriveBackupAt', 'lastCloudSyncAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'language', 'themeStyle', 'darkMode', 'fontChoice', 'fontScale', 'currency', 'biometricEnabled', 'swipeToDeleteEnabled', 'autoSyncEnabled', 'hideHomeAmounts', 'hideScreenshotAmounts', 'homeBlurLevelDp', 'lastBackupAt', 'lastDriveBackupAt', 'lastCloudSyncAt', 'createdAt', 'updatedAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidUserPreferences(incoming());
@@ -118,7 +189,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidUserPreferences(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['language', 'themeStyle', 'darkMode', 'fontChoice', 'currency', 'biometricEnabled', 'lastBackupAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['language', 'themeStyle', 'darkMode', 'fontChoice', 'fontScale', 'currency', 'biometricEnabled', 'swipeToDeleteEnabled', 'autoSyncEnabled', 'hideHomeAmounts', 'hideScreenshotAmounts', 'homeBlurLevelDp', 'lastBackupAt', 'lastDriveBackupAt', 'lastCloudSyncAt', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(settingId);
     }
 
@@ -163,7 +234,7 @@ service cloud.firestore {
       allow list: if isOwner(userId);
       allow create: if isOwner(userId) && isValidId(loanId) &&
                        incoming().keys().hasAll(['userId', 'direction', 'personName', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'direction', 'personName', 'personPhone', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'direction', 'personName', 'personPhone', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'history', 'createdAt', 'updatedAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidLoanRecord(incoming());
@@ -172,7 +243,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidLoanRecord(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['direction', 'personName', 'personPhone', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['direction', 'personName', 'personPhone', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'history', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(loanId);
     }
 
@@ -181,7 +252,7 @@ service cloud.firestore {
       allow list: if isOwner(userId);
       allow create: if isOwner(userId) && isValidId(entryId) &&
                        incoming().keys().hasAll(['userId', 'entryType', 'customerName', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'entryType', 'customerName', 'customerPhone', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'entryType', 'customerName', 'customerPhone', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'history', 'createdAt', 'updatedAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidShopEntry(incoming());
@@ -190,8 +261,98 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidShopEntry(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['entryType', 'customerName', 'customerPhone', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['entryType', 'customerName', 'customerPhone', 'itemSummary', 'amountBdt', 'paidAmountBdt', 'channel', 'settled', 'dueTimeMillis', 'reminderMinutesBefore', 'reminderEnabled', 'note', 'history', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+
+    match /users/{userId}/books/{bookId} {
+      allow get: if isOwner(userId) && isValidId(bookId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(bookId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'bookType', 'description', 'archived', 'updatedMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'bookType', 'description', 'archived', 'updatedMillis', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidAccountBook(incoming());
+      allow update: if isOwner(userId) && isValidId(bookId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidAccountBook(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bookType', 'description', 'archived', 'updatedMillis', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(bookId);
+    }
+
+    match /users/{userId}/bookEntries/{entryId} {
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(entryId) &&
+                       incoming().keys().hasAll(['userId', 'bookId', 'entryType', 'titleOrPerson', 'amountBdt', 'paidAmountBdt', 'settled', 'channel', 'note', 'entryTimeMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'bookId', 'entryType', 'titleOrPerson', 'phone', 'amountBdt', 'paidAmountBdt', 'settled', 'channel', 'note', 'entryTimeMillis', 'history', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidBookEntry(incoming());
+      allow update: if isOwner(userId) && isValidId(entryId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidBookEntry(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['bookId', 'entryType', 'titleOrPerson', 'phone', 'amountBdt', 'paidAmountBdt', 'settled', 'channel', 'note', 'entryTimeMillis', 'history', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+
+    match /users/{userId}/savings/{savingId} {
+      allow get: if isOwner(userId) && isValidId(savingId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(savingId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'category', 'institution', 'accountNumber', 'balanceBdt', 'targetBdt', 'goldQuantity', 'goldUnit', 'interestRateNote', 'note', 'updatedMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'category', 'institution', 'accountNumber', 'balanceBdt', 'targetBdt', 'goldQuantity', 'goldUnit', 'interestRateNote', 'note', 'updatedMillis', 'history', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidSavingsAccount(incoming());
+      allow update: if isOwner(userId) && isValidId(savingId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidSavingsAccount(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'institution', 'accountNumber', 'balanceBdt', 'targetBdt', 'goldQuantity', 'goldUnit', 'interestRateNote', 'note', 'updatedMillis', 'history', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(savingId);
+    }
+
+    match /users/{userId}/categories/{categoryId} {
+      allow get: if isOwner(userId) && isValidId(categoryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(categoryId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'txType', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'txType', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidCategoryItem(incoming());
+      allow update: if isOwner(userId) && isValidId(categoryId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidCategoryItem(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'txType', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(categoryId);
+    }
+
+    match /users/{userId}/savedItems/{itemId} {
+      allow get: if isOwner(userId) && isValidId(itemId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(itemId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'defaultCategory', 'lastPriceBdt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'defaultCategory', 'lastPriceBdt', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidSavedItemPreset(incoming());
+      allow update: if isOwner(userId) && isValidId(itemId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidSavedItemPreset(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'defaultCategory', 'lastPriceBdt', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(itemId);
     }
   }
 }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,10 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -39,7 +39,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -95,6 +98,7 @@ private data class EditableBudgetRow(
     val name: String = "",
     val quantity: String = "",
     val priceInput: String = "",
+    val actualPriceBdt: Double? = null,
     val category: String = "Grocery",
     val purchased: Boolean = false
 )
@@ -106,7 +110,9 @@ fun BudgetEditorScreen(
     currency: CurrencyCode,
     categories: List<CategoryItem> = emptyList(),
     savedItems: List<SavedItemPreset> = emptyList(),
+    previousBudgets: List<BudgetPlan> = emptyList(),
     existing: BudgetPlan? = null,
+    sessionNonce: Int = 0,
     onAddCategory: (String, TxType) -> Unit = { _, _ -> },
     onSaveItemPreset: (String, String, Double) -> Unit = { _, _, _ -> },
     onDeleteItemPreset: (String) -> Unit = {},
@@ -135,7 +141,7 @@ fun BudgetEditorScreen(
             ?: "Grocery"
     }
 
-    val sessionKey = existing?.id ?: "new"
+    val sessionKey = "${existing?.id ?: "new"}_$sessionNonce"
     val draftBudgetId = remember(sessionKey) {
         existing?.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
     }
@@ -157,6 +163,7 @@ fun BudgetEditorScreen(
                             name = item.name,
                             quantity = item.quantity,
                             priceInput = if (priceVal > 0.0) String.format(Locale.US, "%.0f", priceVal) else "",
+                            actualPriceBdt = item.actualPriceBdt,
                             category = item.category.ifBlank { defaultCat },
                             purchased = item.purchased
                         )
@@ -172,6 +179,8 @@ fun BudgetEditorScreen(
     }
 
     var pendingDeleteItemIdx by remember { mutableStateOf<Int?>(null) }
+    var showCopyPickerDialog by remember { mutableStateOf(false) }
+    var markingRowIdx by remember { mutableStateOf<Int?>(null) }
 
     fun toBudgetItems(rows: List<EditableBudgetRow>): List<BudgetItem> =
         rows.filter { it.name.isNotBlank() || (it.priceInput.toDoubleOrNull() ?: 0.0) > 0.0 }
@@ -186,6 +195,7 @@ fun BudgetEditorScreen(
                     name = row.name.trim().ifBlank { "Item" },
                     quantity = row.quantity.trim(),
                     approxPriceBdt = CurrencyFormatter.toBdt(priceVal, currency),
+                    actualPriceBdt = if (row.purchased) row.actualPriceBdt else null,
                     category = cleanCat,
                     purchased = row.purchased
                 )
@@ -252,25 +262,21 @@ fun BudgetEditorScreen(
     }
 
     val singleTotalBdt = itemRows.sumOf {
-        CurrencyFormatter.toBdt(it.priceInput.toDoubleOrNull() ?: 0.0, currency)
+        if (it.purchased && it.actualPriceBdt != null) it.actualPriceBdt
+        else CurrencyFormatter.toBdt(it.priceInput.toDoubleOrNull() ?: 0.0, currency)
     }
-    val blockerInteraction = remember { MutableInteractionSource() }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = blockerInteraction,
-                    indication = null,
-                    onClick = {}
-                )
+                .blockBackgroundTouches()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
             color = MaterialTheme.colorScheme.background
         ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -285,7 +291,7 @@ fun BudgetEditorScreen(
                         title = {
                             Column {
                                 Text(
-                                    text = if (existing == null) strings.addBudget else "${strings.edit}: ${existing.title}",
+                                    text = if (existing == null || existing.id.isBlank()) strings.addBudget else "${strings.edit}: ${existing.title}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -371,54 +377,67 @@ fun BudgetEditorScreen(
                     }
                 }
             ) { innerPadding ->
-                LazyColumn(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .hideKeyboardOnScroll(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Single Budget Title, Type & Channel Card
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
+                    if (existing == null && previousBudgets.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showCopyPickerDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("copy_previous_budget_button")
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = title,
-                                    onValueChange = { title = it },
-                                    label = { Text(strings.title) },
-                                    placeholder = {
-                                        Text(
-                                            if (language == AppLanguage.BN) "যেমন: সাপ্তাহিক বাজার বা মাসিক বাজেট"
-                                            else "e.g. Weekly Grocery or Monthly Budget"
-                                        )
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().testTag("budget_title_input")
-                                )
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    BudgetType.entries.forEach { bt ->
-                                        FilterChip(
-                                            selected = budgetType == bt,
-                                            onClick = { budgetType = bt },
-                                            label = { Text(if (language == AppLanguage.BN) bt.labelBn else bt.labelEn) }
-                                        )
-                                    }
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.copyFromPrevious, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    // Single Budget Title, Type & Channel Card
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = title,
+                                onValueChange = { title = it },
+                                label = { Text(strings.title) },
+                                placeholder = {
+                                    Text(
+                                        if (language == AppLanguage.BN) "যেমন: সাপ্তাহিক বাজার বা মাসিক বাজেট"
+                                        else "e.g. Weekly Grocery or Monthly Budget"
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("budget_title_input")
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BudgetType.entries.forEach { bt ->
+                                    FilterChip(
+                                        selected = budgetType == bt,
+                                        onClick = { budgetType = bt },
+                                        label = { Text(if (language == AppLanguage.BN) bt.labelBn else bt.labelEn) }
+                                    )
                                 }
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    PaymentChannel.entries.forEach { ch ->
-                                        FilterChip(
-                                            selected = channel == ch,
-                                            onClick = { channel = ch },
-                                            label = { Text(ch.name) }
-                                        )
-                                    }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PaymentChannel.entries.forEach { ch ->
+                                    FilterChip(
+                                        selected = channel == ch,
+                                        onClick = { channel = ch },
+                                        label = { Text(ch.name) }
+                                    )
                                 }
                             }
                         }
@@ -426,200 +445,310 @@ fun BudgetEditorScreen(
 
                     // Quick Saved Item Chips
                     if (savedItems.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = if (language == AppLanguage.BN) "দ্রুত যোগ করুন (সংরক্ষিত আইটেম):" else "Tap to quick-fill saved items:",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    savedItems.take(14).forEach { preset ->
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = {
-                                                val emptyIdx = itemRows.indexOfFirst {
-                                                    it.name.isBlank() && it.priceInput.isBlank() && it.quantity.isBlank()
-                                                }
-                                                val priceStr = if (preset.lastPriceBdt > 0.0) {
-                                                    String.format(Locale.US, "%.0f", CurrencyFormatter.fromBdt(preset.lastPriceBdt, currency))
-                                                } else ""
-                                                val filled = EditableBudgetRow(
-                                                    name = preset.name,
-                                                    quantity = "",
-                                                    priceInput = priceStr,
-                                                    category = preset.defaultCategory.ifBlank { defaultCat },
-                                                    purchased = false
-                                                )
-                                                if (emptyIdx >= 0) {
-                                                    itemRows[emptyIdx] = filled
-                                                } else {
-                                                    itemRows.add(filled)
-                                                }
-                                                if (itemRows.none { it.name.isBlank() && it.priceInput.isBlank() }) {
-                                                    itemRows.add(EditableBudgetRow(category = defaultCat))
-                                                }
-                                                autoSaveCurrentBudget(filled)
-                                            },
-                                            label = {
-                                                val pText = if (preset.lastPriceBdt > 0.0) {
-                                                    " • ${CurrencyFormatter.format(preset.lastPriceBdt, currency)}"
-                                                } else ""
-                                                Text("${preset.name}$pText", maxLines = 1)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (language == AppLanguage.BN) "দ্রুত যোগ করুন (সংরক্ষিত আইটেম):" else "Tap to quick-fill saved items:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                savedItems.take(14).forEach { preset ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            val emptyIdx = itemRows.indexOfFirst {
+                                                it.name.isBlank() && it.priceInput.isBlank() && it.quantity.isBlank()
                                             }
-                                        )
-                                    }
+                                            val priceStr = if (preset.lastPriceBdt > 0.0) {
+                                                String.format(Locale.US, "%.0f", CurrencyFormatter.fromBdt(preset.lastPriceBdt, currency))
+                                            } else ""
+                                            val filled = EditableBudgetRow(
+                                                name = preset.name,
+                                                quantity = "",
+                                                priceInput = priceStr,
+                                                category = preset.defaultCategory.ifBlank { defaultCat },
+                                                purchased = false
+                                            )
+                                            if (emptyIdx >= 0) {
+                                                itemRows[emptyIdx] = filled
+                                            } else {
+                                                itemRows.add(filled)
+                                            }
+                                            if (itemRows.none { it.name.isBlank() && it.priceInput.isBlank() }) {
+                                                itemRows.add(EditableBudgetRow(category = defaultCat))
+                                            }
+                                            autoSaveCurrentBudget(filled)
+                                        },
+                                        label = {
+                                            val pText = if (preset.lastPriceBdt > 0.0) {
+                                                " • ${CurrencyFormatter.format(preset.lastPriceBdt, currency)}"
+                                            } else ""
+                                            Text("${preset.name}$pText", maxLines = 1)
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
 
                     // Excel-Style Table Header + Hint
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (language == AppLanguage.BN) "এক্সেল আইটেম টেবিল (একাধিক আইটেম)" else "Excel Items Table (Multiple Items)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = strings.autoSavedHint,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = incomeColor
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (language == AppLanguage.BN) "এক্সেল আইটেম টেবিল (একাধিক আইটেম)" else "Excel Items Table (Multiple Items)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = strings.autoSavedHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = incomeColor
+                        )
                     }
 
                     // Concise Excel Table Container (fits mobile width cleanly without horizontal swipe)
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                // Table Column Header
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
-                                        .padding(horizontal = 6.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            // Table Column Header
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                    .padding(horizontal = 6.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "#",
+                                    Modifier.width(18.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = if (language == AppLanguage.BN) "আইটেম" else "Item",
+                                    modifier = Modifier.weight(if (showCategoryColumn) 1.55f else 1.85f).padding(end = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (language == AppLanguage.BN) "পরিমাণ" else "Qty",
+                                    modifier = Modifier.weight(if (showCategoryColumn) 0.72f else 0.85f).padding(end = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (language == AppLanguage.BN) "দাম (${currency.symbol})" else "Price (${currency.symbol})",
+                                    modifier = Modifier.weight(if (showCategoryColumn) 0.90f else 1.0f).padding(end = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (showCategoryColumn) {
                                     Text(
-                                        "#",
-                                        Modifier.width(18.dp),
+                                        text = if (language == AppLanguage.BN) "ধরন" else "Cat",
+                                        modifier = Modifier.weight(1.05f).padding(end = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "✓",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
-                                    Text(
-                                        text = if (language == AppLanguage.BN) "আইটেম" else "Item",
-                                        modifier = Modifier.weight(if (showCategoryColumn) 1.55f else 1.85f).padding(end = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (language == AppLanguage.BN) "পরিমাণ" else "Qty",
-                                        modifier = Modifier.weight(if (showCategoryColumn) 0.72f else 0.85f).padding(end = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (language == AppLanguage.BN) "দাম (${currency.symbol})" else "Price (${currency.symbol})",
-                                        modifier = Modifier.weight(if (showCategoryColumn) 0.90f else 1.0f).padding(end = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (showCategoryColumn) {
-                                        Text(
-                                            text = if (language == AppLanguage.BN) "ধরন" else "Cat",
-                                            modifier = Modifier.weight(1.05f).padding(end = 4.dp),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            "✓",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    }
-                                    Spacer(Modifier.width(30.dp))
                                 }
+                                Spacer(Modifier.width(30.dp))
+                            }
 
-                                itemRows.forEachIndexed { idx, row ->
-                                    key(row.uid) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                        ExcelBudgetItemRow(
-                                            index = idx,
-                                            row = row,
-                                            showCategory = showCategoryColumn,
-                                            savedItems = savedItems,
-                                            availableCategories = availableCategories,
-                                            currency = currency,
-                                            onUpdate = { updated -> itemRows[idx] = updated },
-                                            onCommitAndNextRow = {
-                                                autoSaveCurrentBudget(itemRows[idx])
-                                                if (idx == itemRows.lastIndex) {
-                                                    itemRows.add(EditableBudgetRow(category = defaultCat))
-                                                }
-                                            },
-                                            onSavePreset = {
-                                                if (row.name.isNotBlank()) {
-                                                    val pBdt = CurrencyFormatter.toBdt(row.priceInput.toDoubleOrNull() ?: 0.0, currency)
-                                                    val presetCat = if (showCategoryColumn) row.category else defaultCat
-                                                    onSaveItemPreset(row.name.trim(), presetCat, pBdt)
-                                                }
-                                            },
-                                            onRequestDelete = {
-                                                if (row.name.isBlank() && row.priceInput.isBlank() && row.quantity.isBlank()) {
-                                                    if (itemRows.size > 1) itemRows.removeAt(idx)
-                                                } else {
-                                                    pendingDeleteItemIdx = idx
-                                                }
+                            itemRows.forEachIndexed { idx, row ->
+                                key(row.uid) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    ExcelBudgetItemRow(
+                                        index = idx,
+                                        row = row,
+                                        showCategory = showCategoryColumn,
+                                        savedItems = savedItems,
+                                        availableCategories = availableCategories,
+                                        currency = currency,
+                                        onUpdate = { updated -> itemRows[idx] = updated },
+                                        onTogglePurchasedWithExactAmount = {
+                                            if (row.purchased) {
+                                                markingRowIdx = idx
+                                            } else {
+                                                markingRowIdx = idx
                                             }
-                                        )
-                                    }
+                                        },
+                                        onCommitAndNextRow = {
+                                            autoSaveCurrentBudget(itemRows[idx])
+                                            if (idx == itemRows.lastIndex) {
+                                                itemRows.add(EditableBudgetRow(category = defaultCat))
+                                            }
+                                        },
+                                        onSavePreset = {
+                                            if (row.name.isNotBlank()) {
+                                                val pBdt = CurrencyFormatter.toBdt(row.priceInput.toDoubleOrNull() ?: 0.0, currency)
+                                                val presetCat = if (showCategoryColumn) row.category else defaultCat
+                                                onSaveItemPreset(row.name.trim(), presetCat, pBdt)
+                                            }
+                                        },
+                                        onRequestDelete = {
+                                            if (row.name.isBlank() && row.priceInput.isBlank() && row.quantity.isBlank()) {
+                                                if (itemRows.size > 1) itemRows.removeAt(idx)
+                                            } else {
+                                                pendingDeleteItemIdx = idx
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
 
-                    item {
-                        OutlinedTextField(
-                            value = note,
-                            onValueChange = { note = it },
-                            label = { Text(strings.note) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text(strings.note) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("budget_note_input")
+                    )
 
-                    item { Spacer(Modifier.height(24.dp)) }
+                    Spacer(Modifier.height(24.dp))
                 }
+            }
+        }
+
+        if (showCopyPickerDialog) {
+            AlertDialog(
+                onDismissRequest = { showCopyPickerDialog = false },
+                title = { Text(strings.copyFromPrevious, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        previousBudgets.forEach { prev ->
+                            val copied = prev.duplicateForCopy(if (language == AppLanguage.BN) "(কপি)" else "(Copy)")
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        title = copied.title
+                                        budgetType = copied.budgetTypeEnum()
+                                        channel = copied.channelEnum()
+                                        note = copied.note
+                                        itemRows.clear()
+                                        copied.items.forEach { item ->
+                                            val priceVal = CurrencyFormatter.fromBdt(item.approxPriceBdt, currency)
+                                            itemRows.add(
+                                                EditableBudgetRow(
+                                                    name = item.name,
+                                                    quantity = item.quantity,
+                                                    priceInput = if (priceVal > 0.0) String.format(Locale.US, "%.0f", priceVal) else "",
+                                                    actualPriceBdt = null,
+                                                    category = item.category.ifBlank { defaultCat },
+                                                    purchased = false
+                                                )
+                                            )
+                                        }
+                                        itemRows.add(EditableBudgetRow(category = defaultCat))
+                                        showCopyPickerDialog = false
+                                    }
+                                    .testTag("copy_source_${prev.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(prev.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${prev.items.size} items • ${if (language == AppLanguage.BN) prev.budgetTypeEnum().labelBn else prev.budgetTypeEnum().labelEn}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        CurrencyFormatter.format(prev.totalEffectiveBdt(), currency),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showCopyPickerDialog = false }) { Text(strings.cancel) }
+                }
+            )
+        }
+
+        if (markingRowIdx != null) {
+            val idx = markingRowIdx!!
+            val row = itemRows.getOrNull(idx)
+            if (row != null) {
+                val approxBdt = CurrencyFormatter.toBdt(row.priceInput.toDoubleOrNull() ?: 0.0, currency)
+                MarkItemExactAmountDialog(
+                    item = BudgetItem(
+                        name = row.name.ifBlank { "Item ${idx + 1}" },
+                        quantity = row.quantity,
+                        approxPriceBdt = approxBdt,
+                        actualPriceBdt = row.actualPriceBdt,
+                        category = row.category,
+                        purchased = row.purchased
+                    ),
+                    language = language,
+                    currency = currency,
+                    onConfirm = { exactBdt ->
+                        itemRows[idx] = row.copy(purchased = true, actualPriceBdt = exactBdt)
+                        autoSaveCurrentBudget(itemRows[idx])
+                        markingRowIdx = null
+                    },
+                    onUnmark = if (row.purchased) {
+                        {
+                            itemRows[idx] = row.copy(purchased = false, actualPriceBdt = null)
+                            autoSaveCurrentBudget(itemRows[idx])
+                            markingRowIdx = null
+                        }
+                    } else null,
+                    onDismiss = { markingRowIdx = null }
+                )
+            } else {
+                markingRowIdx = null
             }
         }
 
@@ -652,6 +781,7 @@ private fun ExcelBudgetItemRow(
     availableCategories: List<String>,
     currency: CurrencyCode,
     onUpdate: (EditableBudgetRow) -> Unit,
+    onTogglePurchasedWithExactAmount: () -> Unit,
     onCommitAndNextRow: () -> Unit,
     onSavePreset: () -> Unit,
     onRequestDelete: () -> Unit
@@ -806,12 +936,13 @@ private fun ExcelBudgetItemRow(
             }
         }
 
-        // Compact Purchased toggle
+        // Compact Purchased toggle (opens exact amount dialog)
         Box(
             modifier = Modifier
                 .size(30.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { onUpdate(row.copy(purchased = !row.purchased)) },
+                .clickable(onClick = onTogglePurchasedWithExactAmount)
+                .testTag("excel_item_done_$index"),
             contentAlignment = Alignment.Center
         ) {
             Icon(

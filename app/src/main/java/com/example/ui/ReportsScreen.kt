@@ -25,16 +25,21 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -94,11 +99,17 @@ fun ReportsScreen(
     language: AppLanguage,
     currency: CurrencyCode,
     darkTheme: Boolean,
+    hideScreenshotAmounts: Boolean = false,
+    onToggleHideScreenshotAmounts: (Boolean) -> Unit = {},
     transactionsState: UiState<List<FinanceTransaction>>,
     loansState: UiState<List<LoanRecord>>,
     shopState: UiState<List<ShopEntry>>,
+    totalSavingsVaultBdt: Double = 0.0,
+    activeBooksCount: Int = 0,
     filterFn: (List<FinanceTransaction>, ReportPeriod, Long, Long) -> List<FinanceTransaction>,
     metricsFn: (List<FinanceTransaction>) -> SummaryMetrics,
+    onOpenVoice: () -> Unit = {},
+    onOpenPhotoScan: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -212,33 +223,39 @@ fun ReportsScreen(
     }
 
     val buildReportPng: () -> ByteArray = {
+        val cashInText = CurrencyFormatter.formatOrMask(metrics.channels.cashInBdt, currency, hideScreenshotAmounts)
+        val cashOutText = CurrencyFormatter.formatOrMask(metrics.channels.cashOutBdt, currency, hideScreenshotAmounts)
+        val bankInText = CurrencyFormatter.formatOrMask(metrics.channels.bankInBdt, currency, hideScreenshotAmounts)
+        val bankOutText = CurrencyFormatter.formatOrMask(metrics.channels.bankOutBdt, currency, hideScreenshotAmounts)
+        val mfsInText = CurrencyFormatter.formatOrMask(metrics.channels.mfsInBdt, currency, hideScreenshotAmounts)
+        val mfsOutText = CurrencyFormatter.formatOrMask(metrics.channels.mfsOutBdt, currency, hideScreenshotAmounts)
         val lines = mutableListOf(
             "Period: ${selectedPeriod.labelEn} (${filteredTxs.size} transactions)",
-            "Cash -> In: ${CurrencyFormatter.format(metrics.channels.cashInBdt, currency)} | Out: ${CurrencyFormatter.format(metrics.channels.cashOutBdt, currency)}",
-            "Bank -> In: ${CurrencyFormatter.format(metrics.channels.bankInBdt, currency)} | Out: ${CurrencyFormatter.format(metrics.channels.bankOutBdt, currency)}",
-            "MFS  -> In: ${CurrencyFormatter.format(metrics.channels.mfsInBdt, currency)} | Out: ${CurrencyFormatter.format(metrics.channels.mfsOutBdt, currency)}",
+            "Cash -> In: $cashInText | Out: $cashOutText",
+            "Bank -> In: $bankInText | Out: $bankOutText",
+            "MFS  -> In: $mfsInText | Out: $mfsOutText",
             ""
         )
         if (expenseBreakdown.isNotEmpty()) {
             lines.add("Expense Categories:")
             expenseBreakdown.take(6).forEach { entry ->
-                lines.add("• ${entry.category} (${String.format("%.1f", entry.percent)}%): ${CurrencyFormatter.format(entry.totalBdt, currency)}")
+                lines.add("• ${entry.category} (${String.format("%.1f", entry.percent)}%): ${CurrencyFormatter.formatOrMask(entry.totalBdt, currency, hideScreenshotAmounts)}")
             }
             lines.add("")
         }
         if (incomeBreakdown.isNotEmpty()) {
             lines.add("Income Categories:")
             incomeBreakdown.take(4).forEach { entry ->
-                lines.add("• ${entry.category} (${String.format("%.1f", entry.percent)}%): ${CurrencyFormatter.format(entry.totalBdt, currency)}")
+                lines.add("• ${entry.category} (${String.format("%.1f", entry.percent)}%): ${CurrencyFormatter.formatOrMask(entry.totalBdt, currency, hideScreenshotAmounts)}")
             }
         }
         ExportManager.buildReportScreenshotPng(
             title = "${selectedPeriod.labelEn} Financial Report",
             subtitle = "Amar Hishab • ${CurrencyFormatter.formatDate(System.currentTimeMillis(), language)}",
             highlights = listOf(
-                strings.income to CurrencyFormatter.format(metrics.incomeBdt, currency),
-                strings.expense to CurrencyFormatter.format(metrics.expenseBdt, currency),
-                strings.savings to CurrencyFormatter.format(metrics.savingsBdt, currency),
+                strings.income to CurrencyFormatter.formatOrMask(metrics.incomeBdt, currency, hideScreenshotAmounts),
+                strings.expense to CurrencyFormatter.formatOrMask(metrics.expenseBdt, currency, hideScreenshotAmounts),
+                strings.savings to CurrencyFormatter.formatOrMask(metrics.savingsBdt, currency, hideScreenshotAmounts),
                 "Entries" to "${filteredTxs.size}"
             ),
             bodyLines = lines,
@@ -247,19 +264,48 @@ fun ReportsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .hideKeyboardOnScroll(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                text = strings.reportsTitle,
-                style = if (darkSurface) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMedium.copy(brush = titleBrush),
-                color = if (darkSurface) Color.White else Color.Unspecified,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.reportsTitle,
+                    style = if (darkSurface) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMedium.copy(brush = titleBrush),
+                    color = if (darkSurface) Color.White else Color.Unspecified,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenPhotoScan,
+                        modifier = Modifier.size(48.dp).testTag("tab_scan_button_4")
+                    ) {
+                        Icon(
+                            Icons.Default.DocumentScanner,
+                            contentDescription = strings.scanPhotoAction,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenVoice,
+                        modifier = Modifier.size(48.dp).testTag("tab_voice_button_4")
+                    ) {
+                        Icon(
+                            Icons.Default.Mic,
+                            contentDescription = strings.voiceCommand,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
         }
 
         // Responsive Period Chips
@@ -562,6 +608,17 @@ fun ReportsScreen(
                         value = CurrencyFormatter.format(shopDueTotalBdt, currency),
                         valueColor = MaterialTheme.colorScheme.tertiary
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    LedgerOverviewLine(
+                        title = strings.savingsVaultTitle,
+                        value = CurrencyFormatter.format(totalSavingsVaultBdt, currency),
+                        valueColor = incomeColor
+                    )
+                    LedgerOverviewLine(
+                        title = strings.booksTitle,
+                        value = if (language == AppLanguage.BN) "$activeBooksCount টি বই" else "$activeBooksCount Books",
+                        valueColor = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -569,6 +626,19 @@ fun ReportsScreen(
         // Export PNG Screenshot & XLSX Buttons
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = hideScreenshotAmounts,
+                    onClick = { onToggleHideScreenshotAmounts(!hideScreenshotAmounts) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (hideScreenshotAmounts) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = strings.hideScreenshotAmountsLabel,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    label = { Text(strings.hideScreenshotAmountsLabel, maxLines = 1) },
+                    modifier = Modifier.testTag("report_hide_screenshot_chip")
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {

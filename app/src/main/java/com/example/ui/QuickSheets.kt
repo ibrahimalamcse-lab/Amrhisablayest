@@ -10,8 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +18,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.key
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,10 +47,13 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
@@ -94,6 +97,7 @@ import com.example.data.VoiceActionTarget
 import com.example.model.AppLanguage
 import com.example.model.CategoryItem
 import com.example.model.CurrencyCode
+import com.example.model.GoldUnit
 import com.example.model.SavedItemPreset
 import com.example.model.TxType
 import com.example.model.UiState
@@ -110,8 +114,11 @@ enum class QuickAddOption {
     SAVED_ITEM,
     LOAN,
     SHOP,
+    BOOK,
+    SAVINGS,
     BUDGET,
-    VOICE
+    VOICE,
+    SCAN_PHOTO
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -225,6 +232,31 @@ fun QuickAddHubSheet(
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickHubActionCard(
+                    title = strings.createBook,
+                    subtitle = if (language == AppLanguage.BN) "টালিখাতা ব্যবসা বই" else "Talikhata Business Book",
+                    icon = Icons.Default.MenuBook,
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).testTag("hub_book"),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(QuickAddOption.BOOK)
+                    }
+                )
+                QuickHubActionCard(
+                    title = strings.addSavings,
+                    subtitle = if (language == AppLanguage.BN) "ব্যাংক, সোনা, ডিপিএস" else "Bank, Gold, DPS Vault",
+                    icon = Icons.Default.Savings,
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.weight(1f).testTag("hub_savings"),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(QuickAddOption.SAVINGS)
+                    }
+                )
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                QuickHubActionCard(
                     title = strings.categoriesSection,
                     subtitle = if (language == AppLanguage.BN) "যোগ / মুছুন" else "Add / Delete",
                     icon = Icons.Default.Category,
@@ -267,6 +299,18 @@ fun QuickAddHubSheet(
                     }
                 }
             }
+
+            QuickHubActionCard(
+                title = strings.scanPhotoAction,
+                subtitle = strings.scanPhotoSubtitle,
+                icon = Icons.Default.DocumentScanner,
+                accent = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().testTag("hub_scan_photo"),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect(QuickAddOption.SCAN_PHOTO)
+                }
+            )
         }
     }
 }
@@ -329,12 +373,14 @@ fun CategoryManagerSheet(
     Surface(
         modifier = Modifier
             .fillMaxSize()
+            .blockBackgroundTouches()
             .statusBarsPadding()
             .navigationBarsPadding(),
         color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -355,88 +401,91 @@ fun CategoryManagerSheet(
                 )
             }
         ) { innerPadding ->
-            LazyColumn(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .imePadding()
-                    .hideKeyboardOnScroll(),
-                contentPadding = PaddingValues(16.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TxType.entries.forEach { t ->
-                            FilterChip(
-                                selected = selectedType == t,
-                                onClick = { selectedType = t },
-                                label = { Text(if (language == AppLanguage.BN) t.labelBn else t.labelEn) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TxType.entries.forEach { t ->
+                        FilterChip(
+                            selected = selectedType == t,
+                            onClick = { selectedType = t },
+                            label = { Text(if (language == AppLanguage.BN) t.labelBn else t.labelEn) }
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text(strings.addCategory) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("category_name_input")
+                    )
+                    Button(
+                        onClick = {
+                            if (newName.isNotBlank()) {
+                                onAddCategory(newName.trim(), selectedType)
+                                newName = ""
+                            }
+                        },
+                        enabled = newName.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(54.dp).testTag("add_category_confirm")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = strings.addCategory)
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (filtered.isEmpty()) {
+                        item {
+                            Text(
+                                if (language == AppLanguage.BN) "এই ধরনের কোনো ক্যাটাগরি নেই।" else "No categories in this group yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                }
-
-                item {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = newName,
-                            onValueChange = { newName = it },
-                            label = { Text(strings.addCategory) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("category_name_input")
-                        )
-                        Button(
-                            onClick = {
-                                if (newName.isNotBlank()) {
-                                    onAddCategory(newName.trim(), selectedType)
-                                    newName = ""
-                                }
-                            },
-                            enabled = newName.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.height(54.dp).testTag("add_category_confirm")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = strings.addCategory)
-                        }
-                    }
-                }
-
-                if (filtered.isEmpty()) {
-                    item {
-                        Text(
-                            if (language == AppLanguage.BN) "এই ধরনের কোনো ক্যাটাগরি নেই।" else "No categories in this group yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    items(filtered, key = { it.id }) { cat ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                    } else {
+                        items(filtered, key = { it.id }) { cat ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(cat.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                IconButton(
-                                    onClick = { pendingDeleteCat = cat },
-                                    modifier = Modifier.testTag("delete_category_${cat.name}")
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = strings.delete,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Text(cat.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    IconButton(
+                                        onClick = { pendingDeleteCat = cat },
+                                        modifier = Modifier.testTag("delete_category_${cat.name}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = strings.delete,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -483,18 +532,18 @@ fun SavedItemsManagerScreen(
     var itemCategory by remember(availableCats) { mutableStateOf(availableCats.firstOrNull() ?: "Grocery") }
     var itemPriceInput by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SavedItemPreset?>(null) }
-    val blockerInteraction = remember { MutableInteractionSource() }
 
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(interactionSource = blockerInteraction, indication = null, onClick = {})
+            .blockBackgroundTouches()
             .statusBarsPadding()
             .navigationBarsPadding(),
         color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -515,147 +564,146 @@ fun SavedItemsManagerScreen(
                 )
             }
         ) { innerPadding ->
-            LazyColumn(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .imePadding()
-                    .hideKeyboardOnScroll(),
-                contentPadding = PaddingValues(16.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = if (editingId.isBlank()) strings.addSavedItem else "${strings.edit}: $itemName",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            OutlinedTextField(
-                                value = itemName,
-                                onValueChange = { itemName = it },
-                                label = { Text(strings.itemName) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("settings_new_item_name")
-                            )
-                            OutlinedTextField(
-                                value = itemPriceInput,
-                                onValueChange = { itemPriceInput = it },
-                                label = { Text("${strings.approxPrice} (${currency.symbol} ${currency.code})") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("settings_new_item_price")
-                            )
-                            Text(strings.category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                availableCats.forEach { cat ->
-                                    FilterChip(
-                                        selected = itemCategory.equals(cat, ignoreCase = true),
-                                        onClick = { itemCategory = cat },
-                                        label = { Text(cat, maxLines = 1) }
-                                    )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (editingId.isBlank()) strings.addSavedItem else "${strings.edit}: $itemName",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = itemName,
+                            onValueChange = { itemName = it },
+                            label = { Text(strings.itemName) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("settings_new_item_name")
+                        )
+                        OutlinedTextField(
+                            value = itemPriceInput,
+                            onValueChange = { itemPriceInput = it },
+                            label = { Text("${strings.approxPrice} (${currency.symbol} ${currency.code})") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("settings_new_item_price")
+                        )
+                        Text(strings.category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            availableCats.forEach { cat ->
+                                FilterChip(
+                                    selected = itemCategory.equals(cat, ignoreCase = true),
+                                    onClick = { itemCategory = cat },
+                                    label = { Text(cat, maxLines = 1) }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (editingId.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editingId = ""
+                                        itemName = ""
+                                        itemPriceInput = ""
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Text(strings.cancel)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (editingId.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            editingId = ""
-                                            itemName = ""
-                                            itemPriceInput = ""
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) {
-                                        Text(strings.cancel)
-                                    }
-                                }
-                                Button(
-                                    onClick = {
-                                        if (itemName.isNotBlank()) {
-                                            val priceBdt = CurrencyFormatter.toBdt(itemPriceInput.toDoubleOrNull() ?: 0.0, currency)
-                                            onSavePreset(
-                                                SavedItemPreset(
-                                                    id = editingId,
-                                                    name = itemName.trim(),
-                                                    defaultCategory = itemCategory.ifBlank { "Grocery" },
-                                                    lastPriceBdt = priceBdt
-                                                )
+                            Button(
+                                onClick = {
+                                    if (itemName.isNotBlank()) {
+                                        val priceBdt = CurrencyFormatter.toBdt(itemPriceInput.toDoubleOrNull() ?: 0.0, currency)
+                                        onSavePreset(
+                                            SavedItemPreset(
+                                                id = editingId,
+                                                name = itemName.trim(),
+                                                defaultCategory = itemCategory.ifBlank { "Grocery" },
+                                                lastPriceBdt = priceBdt
                                             )
-                                            editingId = ""
-                                            itemName = ""
-                                            itemPriceInput = ""
-                                        }
-                                    },
-                                    enabled = itemName.isNotBlank(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1.5f).height(48.dp).testTag("settings_save_item_button")
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(strings.save)
-                                }
+                                        )
+                                        editingId = ""
+                                        itemName = ""
+                                        itemPriceInput = ""
+                                    }
+                                },
+                                enabled = itemName.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.5f).height(48.dp).testTag("settings_save_item_button")
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.save)
                             }
                         }
                     }
                 }
 
                 if (savedItems.isEmpty()) {
-                    item {
-                        Text(
-                            if (language == AppLanguage.BN) "কোনো সংরক্ষিত আইটেম নেই।" else "No saved item presets yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        if (language == AppLanguage.BN) "কোনো সংরক্ষিত আইটেম নেই।" else "No saved item presets yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 } else {
-                    items(savedItems, key = { it.id }) { preset ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    savedItems.forEach { preset ->
+                        key(preset.id) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(preset.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    val priceStr = if (preset.lastPriceBdt > 0.0) " • ${CurrencyFormatter.format(preset.lastPriceBdt, currency)}" else ""
-                                    Text(
-                                        "${preset.defaultCategory}$priceStr",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        editingId = preset.id
-                                        itemName = preset.name
-                                        itemCategory = preset.defaultCategory
-                                        itemPriceInput = if (preset.lastPriceBdt > 0.0) {
-                                            String.format(Locale.US, "%.0f", CurrencyFormatter.fromBdt(preset.lastPriceBdt, currency))
-                                        } else ""
-                                    }
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { pendingDelete = preset }) {
-                                    Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(preset.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        val priceStr = if (preset.lastPriceBdt > 0.0) " • ${CurrencyFormatter.format(preset.lastPriceBdt, currency)}" else ""
+                                        Text(
+                                            "${preset.defaultCategory}$priceStr",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editingId = preset.id
+                                            itemName = preset.name
+                                            itemCategory = preset.defaultCategory
+                                            itemPriceInput = if (preset.lastPriceBdt > 0.0) {
+                                                String.format(Locale.US, "%.0f", CurrencyFormatter.fromBdt(preset.lastPriceBdt, currency))
+                                            } else ""
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { pendingDelete = preset }) {
+                                        Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -729,17 +777,17 @@ fun VoiceCommandSheet(
         }
     }
 
-    val blockerInteraction = remember { MutableInteractionSource() }
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(interactionSource = blockerInteraction, indication = null, onClick = {})
+            .blockBackgroundTouches()
             .statusBarsPadding()
             .navigationBarsPadding(),
         color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -769,7 +817,6 @@ fun VoiceCommandSheet(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .imePadding()
-                    .hideKeyboardOnScroll()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -860,6 +907,23 @@ fun VoiceCommandSheet(
                                     is VoiceActionTarget.ShopAction -> {
                                         Text("Shop ${action.entryType.labelEn}: ${action.customerName}", fontWeight = FontWeight.Bold)
                                         Text("${action.itemSummary} • ${CurrencyFormatter.format(action.amountBdt, currency)}")
+                                    }
+                                    is VoiceActionTarget.BookEntryAction -> {
+                                        Text("Book ${action.entryType.labelEn}: ${action.titleOrPerson}", fontWeight = FontWeight.Bold)
+                                        Text("${CurrencyFormatter.format(action.amountBdt, currency)} (${action.channel.labelEn})")
+                                        if (action.note.isNotBlank()) {
+                                            Text(action.note, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    is VoiceActionTarget.SavingsAction -> {
+                                        Text("Savings (${action.category.labelEn}): ${action.title}", fontWeight = FontWeight.Bold)
+                                        val goldStr = if (action.goldQuantity > 0.0 && action.goldUnit != GoldUnit.NONE) {
+                                            " • ${action.goldQuantity} ${action.goldUnit.labelEn}"
+                                        } else ""
+                                        Text("${CurrencyFormatter.format(action.balanceBdt, currency)}$goldStr")
+                                        if (action.note.isNotBlank()) {
+                                            Text(action.note, style = MaterialTheme.typography.bodySmall)
+                                        }
                                     }
                                 }
                             }

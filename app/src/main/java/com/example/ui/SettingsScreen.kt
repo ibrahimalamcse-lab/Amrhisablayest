@@ -1,13 +1,10 @@
 package com.example.ui
 
-import android.accounts.AccountManager
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,8 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CloudDone
@@ -42,15 +41,23 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SwipeLeft
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -74,11 +81,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
 import com.example.auth.AuthHelper
 import com.example.auth.GoogleAccountSignInResult
-import com.example.backup.DriveAuthOutcome
 import com.example.backup.GoogleDriveBackupManager
 import com.example.export.ExportManager
 import com.example.model.AppLanguage
@@ -95,16 +100,12 @@ import com.example.util.CurrencyFormatter
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class DrivePendingOp {
-    BACKUP,
-    RESTORE
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     activity: FragmentActivity,
     prefs: UserPreferences,
+    isCloudSignedIn: Boolean,
     driveBusy: Boolean,
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeChange: (ThemeStyle) -> Unit,
@@ -114,22 +115,28 @@ fun SettingsScreen(
     onCurrencyChange: (CurrencyCode) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
     onSwipeToDeleteToggle: (Boolean) -> Unit = {},
+    onAutoSyncToggle: (Boolean) -> Unit = {},
+    onHideHomeAmountsToggle: (Boolean) -> Unit = {},
+    onHideScreenshotAmountsToggle: (Boolean) -> Unit = {},
+    onHomeBlurLevelChange: (Float) -> Unit = {},
     onOpenCategories: () -> Unit,
     onOpenSavedItems: () -> Unit = {},
-    onDriveBackupWithToken: (String, String?) -> Unit,
-    onDriveRestoreWithToken: (String, String?) -> Unit,
-    onDriveConnected: (String) -> Unit,
-    onDisconnectDrive: () -> Unit,
+    onGoogleSignedIn: (String) -> Unit,
+    onSignOutGoogle: () -> Unit,
+    onSyncNow: () -> Unit,
+    onRestoreCloud: () -> Unit,
+    onLinkDriveAutoSyncFile: (Uri) -> Unit,
+    onUnlinkDriveAutoSyncFile: () -> Unit,
+    onRestoreLinkedDriveFile: () -> Unit,
     onBuildBackupJson: () -> String,
     onRestoreBackupJson: (String) -> Unit,
+    onOpenVoice: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val lang = prefs.langEnum()
     val strings = AppStrings.get(lang)
-    var pendingDriveOp by remember { mutableStateOf(DrivePendingOp.BACKUP) }
     var signingIn by remember { mutableStateOf(false) }
     val primaryColor = MaterialTheme.colorScheme.primary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
@@ -138,97 +145,77 @@ fun SettingsScreen(
         Brush.linearGradient(colors = listOf(primaryColor, tertiaryColor))
     }
 
-    // 1. Native Android Google Account Picker fallback (never blocked by GCP OAuth testing mode!)
-    val accountPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val pickedEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
-            if (pickedEmail.isNotBlank()) {
-                onDriveConnected(pickedEmail)
-                onMessage(
-                    if (lang == AppLanguage.BN) "গুগল অ্যাকাউন্ট যুক্ত হয়েছে: $pickedEmail"
-                    else "Google account connected: $pickedEmail"
-                )
-            }
-        }
-    }
-
+    // Google Sign-In via Firebase + Credential Manager (zero Drive OAuth testing-mode scopes)
     val connectGoogleAccount: () -> Unit = {
         signingIn = true
         scope.launch {
             when (val res = AuthHelper.signInWithGoogle(context)) {
                 is GoogleAccountSignInResult.Success -> {
-                    onDriveConnected(res.email)
+                    onGoogleSignedIn(res.email)
                     onMessage(
-                        if (lang == AppLanguage.BN) "গুগল অ্যাকাউন্ট যুক্ত হয়েছে: ${res.email}"
-                        else "Google account connected: ${res.email}"
+                        if (lang == AppLanguage.BN) "গুগল সাইন-ইন সম্পন্ন: ${res.email}"
+                        else "Signed in: ${res.email}"
                     )
                 }
-                is GoogleAccountSignInResult.FallbackToAccountPicker -> {
-                    try {
-                        accountPickerLauncher.launch(AuthHelper.createGoogleAccountPickerIntent())
-                    } catch (e: Exception) {
-                        onMessage(e.localizedMessage ?: "No Google account found on device.")
-                    }
+                is GoogleAccountSignInResult.Cancelled -> Unit
+                is GoogleAccountSignInResult.Error -> {
+                    onMessage(res.message)
                 }
             }
             signingIn = false
         }
     }
 
-    // 2. Direct Drive API OAuth consent resolution
-    val handleDriveApiSuccess: (String, String?) -> Unit = { token, email ->
-        when (pendingDriveOp) {
-            DrivePendingOp.BACKUP -> onDriveBackupWithToken(token, email)
-            DrivePendingOp.RESTORE -> onDriveRestoreWithToken(token, email)
-        }
-    }
-
-    val driveConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            scope.launch {
-                when (val parsed = GoogleDriveBackupManager.parseConsentResult(context, result.data)) {
-                    is DriveAuthOutcome.Authorized -> handleDriveApiSuccess(parsed.accessToken, parsed.email)
-                    is DriveAuthOutcome.Error -> onMessage(
-                        if (lang == AppLanguage.BN) {
-                            "অটো সিঙ্ক ব্লক হয়েছে — উপরের 'ড্রাইভ অ্যাপে সেভ' বা 'ফাইল সেভ / রিস্টোর' ব্যবহার করুন।"
-                        } else {
-                            "Direct Drive API blocked for testing — use 'Save to Drive App' or 'Save to Drive / File' above."
-                        }
+    // SAF Link Auto-Sync Google Drive File (persistable URI permission)
+    val linkDriveAutoSyncCreateLauncher = rememberLauncherForActivityResult(
+        contract = object : ActivityResultContracts.CreateDocument("application/json") {
+            override fun createIntent(ctx: android.content.Context, input: String): Intent {
+                return super.createIntent(ctx, input).apply {
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                     )
-                    is DriveAuthOutcome.NeedsConsent -> onMessage("Additional Google Drive approval needed.")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        putExtra(
+                            DocumentsContract.EXTRA_INITIAL_URI,
+                            Uri.parse(GoogleDriveBackupManager.DRIVE_INITIAL_DOC_URI)
+                        )
+                    }
                 }
             }
-        } else {
-            onMessage(
-                if (lang == AppLanguage.BN) {
-                    "গুগল টেস্ট মোডের কারণে সরাসরি সিঙ্ক বাতিল হয়েছে — উপরের 'ড্রাইভ অ্যাপে সেভ' ব্যবহার করুন।"
-                } else {
-                    "Google Drive OAuth is in testing mode — use 'Save to Drive App' or 'Save / Pick via Drive' above (works on all accounts)."
-                }
-            )
+        }
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onLinkDriveAutoSyncFile(uri)
         }
     }
 
-    val runDriveApiAction: (DrivePendingOp) -> Unit = { op ->
-        pendingDriveOp = op
-        scope.launch {
-            val emailHint = prefs.driveAccountEmail.takeIf { it.contains("@") }
-            when (val outcome = GoogleDriveBackupManager.authorizeDrive(activity, emailHint)) {
-                is DriveAuthOutcome.Authorized -> handleDriveApiSuccess(outcome.accessToken, outcome.email)
-                is DriveAuthOutcome.NeedsConsent -> {
-                    val req = IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build()
-                    driveConsentLauncher.launch(req)
+    val linkDriveExistingFileLauncher = rememberLauncherForActivityResult(
+        contract = object : ActivityResultContracts.OpenDocument() {
+            override fun createIntent(ctx: android.content.Context, input: Array<String>): Intent {
+                return super.createIntent(ctx, input).apply {
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        putExtra(
+                            DocumentsContract.EXTRA_INITIAL_URI,
+                            Uri.parse(GoogleDriveBackupManager.DRIVE_INITIAL_DOC_URI)
+                        )
+                    }
                 }
-                is DriveAuthOutcome.Error -> onMessage(outcome.message)
             }
+        }
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onLinkDriveAutoSyncFile(uri)
         }
     }
 
-    // 3. SAF Save / Restore (Google Drive DocumentsProvider & Device Storage — zero OAuth testing limits!)
+    // One-off SAF Save / Restore
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
@@ -247,12 +234,12 @@ fun SettingsScreen(
 
     val saveToDrivePickerLauncher = rememberLauncherForActivityResult(
         contract = object : ActivityResultContracts.CreateDocument("application/json") {
-            override fun createIntent(context: android.content.Context, input: String): Intent {
-                return super.createIntent(context, input).apply {
+            override fun createIntent(ctx: android.content.Context, input: String): Intent {
+                return super.createIntent(ctx, input).apply {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         putExtra(
                             DocumentsContract.EXTRA_INITIAL_URI,
-                            Uri.parse("content://com.google.android.apps.docs.storage/document/acc%3D1")
+                            Uri.parse(GoogleDriveBackupManager.DRIVE_INITIAL_DOC_URI)
                         )
                     }
                 }
@@ -287,40 +274,99 @@ fun SettingsScreen(
         }
     }
 
+    val headerSubtitle = when {
+        isCloudSignedIn && prefs.driveAccountEmail.isNotBlank() ->
+            if (lang == AppLanguage.BN) "ক্লাউড সিঙ্ক চালু • ${prefs.driveAccountEmail}"
+            else "Cloud Sync Active • ${prefs.driveAccountEmail}"
+        prefs.driveAutoSyncUri.isNotBlank() ->
+            if (lang == AppLanguage.BN) "ড্রাইভ অটো-ব্যাকআপ যুক্ত • ${prefs.driveAutoSyncLabel}"
+            else "Drive Auto-Backup Linked • ${prefs.driveAutoSyncLabel}"
+        else ->
+            if (lang == AppLanguage.BN) "গুগল সাইন-ইন বা ড্রাইভ ফাইল লিংক করে অটো সিঙ্ক চালু করুন"
+            else "Offline-first Room DB • Sign in with Google or link Drive for Auto Sync"
+    }
+
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .hideKeyboardOnScroll(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                text = strings.settingsTitle,
-                style = if (darkSurface) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMedium.copy(brush = titleBrush),
-                color = if (darkSurface) Color.White else Color.Unspecified,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = if (prefs.driveAccountEmail.isNotBlank()) {
-                    "Google: ${prefs.driveAccountEmail}"
-                } else {
-                    if (lang == AppLanguage.BN) "অফলাইন মোড • গুগল ড্রাইভ বা ফাইলে ব্যাকআপ নিন" else "Offline-First Room Database • Backup to Google Drive or Device"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = strings.settingsTitle,
+                        style = if (darkSurface) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineMedium.copy(brush = titleBrush),
+                        color = if (darkSurface) Color.White else Color.Unspecified,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = headerSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onOpenVoice,
+                    modifier = Modifier.size(48.dp).testTag("tab_voice_button_5")
+                ) {
+                    Icon(
+                        Icons.Default.Mic,
+                        contentDescription = strings.voiceCommand,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
 
-        // Google Account & Google Drive Backup System (Zero "Being Tested" Block)
+        // Cloud & Google Drive Auto Sync Card
         item {
-            SettingsCard(title = strings.googleDriveSection, icon = Icons.Default.AddToDrive) {
-                if (prefs.driveAccountEmail.isNotBlank()) {
+            SettingsCard(title = strings.googleDriveSection, icon = Icons.Default.CloudSync) {
+                // Auto-Sync Master Toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = strings.autoSyncLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = strings.autoSyncDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.autoSyncEnabled,
+                        onCheckedChange = onAutoSyncToggle,
+                        modifier = Modifier.testTag("auto_sync_toggle")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Cloud Account Status
+                if (isCloudSignedIn) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.CloudDone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            prefs.driveAccountEmail,
+                            text = prefs.driveAccountEmail.ifBlank { "Google Cloud Connected" },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -328,30 +374,73 @@ fun SettingsScreen(
                         )
                     }
                 }
+                if (prefs.lastCloudSyncAt > 0L) {
+                    Text(
+                        text = if (lang == AppLanguage.BN) {
+                            "সর্বশেষ ক্লাউড সিঙ্ক: ${CurrencyFormatter.formatDateTime(prefs.lastCloudSyncAt, lang)}"
+                        } else {
+                            "Last Cloud sync: ${CurrencyFormatter.formatDateTime(prefs.lastCloudSyncAt, lang)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (prefs.lastDriveBackupAt > 0L) {
                     Text(
-                        "Last Drive sync: ${CurrencyFormatter.formatDateTime(prefs.lastDriveBackupAt, lang)}",
+                        text = if (lang == AppLanguage.BN) {
+                            "সর্বশেষ ড্রাইভ ব্যাকআপ: ${CurrencyFormatter.formatDateTime(prefs.lastDriveBackupAt, lang)}"
+                        } else {
+                            "Last Drive backup: ${CurrencyFormatter.formatDateTime(prefs.lastDriveBackupAt, lang)}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                // Google Account Connect / Switch / Disconnect
-                if (prefs.driveAccountEmail.isBlank()) {
-                    OutlinedButton(
+                if (driveBusy || signingIn) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                }
+
+                // Sign in with Google (Firebase Auth + Firestore Real-Time Auto Sync)
+                if (!isCloudSignedIn) {
+                    Button(
                         onClick = connectGoogleAccount,
-                        enabled = !signingIn,
+                        enabled = !signingIn && !driveBusy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().testTag("connect_google_drive_button")
                     ) {
                         Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (lang == AppLanguage.BN) "গুগল অ্যাকাউন্ট যুক্ত করুন" else "Sign in / Link Google Account",
-                            maxLines = 1
-                        )
+                        Text(strings.connectGoogleDrive, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = !driveBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).testTag("sync_now_button")
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.syncNow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreCloud,
+                            enabled = !driveBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).testTag("cloud_restore_button")
+                        ) {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.restoreCloud, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = connectGoogleAccount,
@@ -359,13 +448,14 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (lang == AppLanguage.BN) "অ্যাকাউন্ট বদলান" else "Switch Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (lang == AppLanguage.BN) "অ্যাকাউন্ট বদলান" else "Switch Account",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
-                            onClick = {
-                                AuthHelper.clearCredentialState(credentialManager, scope)
-                                onDisconnectDrive()
-                            },
+                            onClick = onSignOutGoogle,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).testTag("disconnect_drive_button")
@@ -379,18 +469,118 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Instant Google Drive Upload & Restore (Works on every Google account without OAuth testing restrictions)
+                // Google Drive Auto-Sync File Link (Persistable SAF URI — No OAuth testing limits!)
                 Text(
                     text = if (lang == AppLanguage.BN) {
-                        "সব গুগল অ্যাকাউন্টে সরাসরি ড্রাইভ ব্যাকআপ ও রিস্টোর:"
+                        "গুগল ড্রাইভ ফাইল অটো-ব্যাকআপ (যেকোনো অ্যাকাউন্টে কাজ করে):"
                     } else {
-                        "Instant Google Drive Backup & Restore (all Google accounts):"
+                        "Google Drive File Auto-Backup (works on every account):"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Button(
+                if (prefs.driveAutoSyncUri.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Default.Link,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = prefs.driveAutoSyncLabel.ifBlank { "AmarHishab_AutoSync.json" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onUnlinkDriveAutoSyncFile,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (lang == AppLanguage.BN) "আনলিংক" else "Unlink", maxLines = 1)
+                            }
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onSyncNow,
+                            enabled = !driveBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).testTag("drive_backup_button")
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.backupToDrive, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreLinkedDriveFile,
+                            enabled = !driveBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).testTag("drive_restore_button")
+                        ) {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.restoreFromDrive, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { linkDriveAutoSyncCreateLauncher.launch("AmarHishab_AutoSync.json") },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).testTag("link_drive_create_button")
+                        ) {
+                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (lang == AppLanguage.BN) "নতুন ড্রাইভ ফাইল লিংক" else "Link New Drive File",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { linkDriveExistingFileLauncher.launch(arrayOf("application/json", "*/*")) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).testTag("link_drive_existing_button")
+                        ) {
+                            Icon(Icons.Default.AddToDrive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (lang == AppLanguage.BN) "আগের ফাইল লিংক" else "Link Existing File",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Direct Drive App Share & One-Tap SAF Save / Restore
+                OutlinedButton(
                     onClick = {
                         val json = onBuildBackupJson()
                         val fileName = "AmarHishab_Backup_${System.currentTimeMillis()}.json"
@@ -403,7 +593,7 @@ fun SettingsScreen(
                     Icon(Icons.Default.AddToDrive, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (lang == AppLanguage.BN) "গুগল ড্রাইভ অ্যাপে সরাসরি সেভ করুন" else "Upload to Google Drive App",
+                        if (lang == AppLanguage.BN) "গুগল ড্রাইভ অ্যাপে সরাসরি পাঠান" else "Upload Copy to Google Drive App",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -429,45 +619,6 @@ fun SettingsScreen(
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(if (lang == AppLanguage.BN) "ড্রাইভ থেকে রিস্টোর" else "Pick from Drive", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text(
-                    text = if (lang == AppLanguage.BN) "অটো ড্রাইভ সিঙ্ক (অনুমোদিত টেস্টার অ্যাকাউন্ট):" else "Direct Drive API Sync (approved tester accounts):",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (driveBusy || signingIn) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    }
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { runDriveApiAction(DrivePendingOp.BACKUP) },
-                        enabled = !driveBusy,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f).testTag("drive_backup_button")
-                    ) {
-                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.backupToDrive, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { runDriveApiAction(DrivePendingOp.RESTORE) },
-                        enabled = !driveBusy,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f).testTag("drive_restore_button")
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.restoreFromDrive, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -654,6 +805,152 @@ fun SettingsScreen(
                             selected = prefs.currencyEnum() == curr,
                             onClick = { onCurrencyChange(curr) },
                             label = { Text("${curr.symbol} ${curr.code}", maxLines = 1) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Privacy & Amount Visibility Toggles (Home & Screenshots)
+        item {
+            SettingsCard(title = strings.privacySection, icon = Icons.Default.VisibilityOff) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = strings.hideHomeAmountsLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = strings.hideHomeAmountsDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.hideHomeAmounts,
+                        onCheckedChange = onHideHomeAmountsToggle,
+                        modifier = Modifier.testTag("hide_home_amounts_toggle")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = strings.hideScreenshotAmountsLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = strings.hideScreenshotAmountsDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.hideScreenshotAmounts,
+                        onCheckedChange = onHideScreenshotAmountsToggle,
+                        modifier = Modifier.testTag("hide_screenshot_amounts_toggle")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BlurOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column {
+                            Text(
+                                text = strings.blurLevelLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = strings.blurLevelDesc,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (prefs.homeBlurLevelDp <= 0.5f) strings.blurOffLabel else "${prefs.homeBlurLevelDp.roundToInt()} dp",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { onHomeBlurLevelChange((prefs.homeBlurLevelDp - 3f).coerceAtLeast(0f)) },
+                        enabled = prefs.homeBlurLevelDp > 0.5f,
+                        modifier = Modifier.size(48.dp).testTag("blur_decrease_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Remove,
+                            contentDescription = if (lang == AppLanguage.BN) "ব্লার কমান" else "Decrease blur"
+                        )
+                    }
+                    Slider(
+                        value = prefs.homeBlurLevelDp.coerceIn(0f, 30f),
+                        onValueChange = onHomeBlurLevelChange,
+                        valueRange = 0f..30f,
+                        steps = 9,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .testTag("home_blur_slider")
+                    )
+                    FilledTonalIconButton(
+                        onClick = { onHomeBlurLevelChange((prefs.homeBlurLevelDp + 3f).coerceAtMost(30f)) },
+                        enabled = prefs.homeBlurLevelDp < 29.5f,
+                        modifier = Modifier.size(48.dp).testTag("blur_increase_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = if (lang == AppLanguage.BN) "ব্লার বাড়ান" else "Increase blur"
+                        )
+                    }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val blurPresets = if (lang == AppLanguage.BN) {
+                        listOf(0f to "বন্ধ", 6f to "হালকা", 12f to "মাঝারি", 21f to "বেশি", 30f to "সর্বোচ্চ")
+                    } else {
+                        listOf(0f to "Off", 6f to "Light", 12f to "Medium", 21f to "High", 30f to "Max")
+                    }
+                    blurPresets.forEach { (level, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(prefs.homeBlurLevelDp - level) < 1.6f,
+                            onClick = { onHomeBlurLevelChange(level) },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("blur_chip_${level.roundToInt()}")
                         )
                     }
                 }

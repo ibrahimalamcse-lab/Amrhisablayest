@@ -29,6 +29,15 @@ object CurrencyFormatter {
         return "$sign${currency.symbol} $formatted"
     }
 
+    fun maskAmount(currency: CurrencyCode): String = "${currency.symbol} •••••"
+
+    fun formatOrMask(
+        amountBdt: Double,
+        currency: CurrencyCode,
+        masked: Boolean,
+        showDecimals: Boolean = false
+    ): String = if (masked) maskAmount(currency) else format(amountBdt, currency, showDecimals)
+
     fun formatRaw(amountInCurrency: Double, currency: CurrencyCode): String {
         val formatted = decimalFormat.format(kotlin.math.abs(amountInCurrency))
         val sign = if (amountInCurrency < -0.001) "-" else ""

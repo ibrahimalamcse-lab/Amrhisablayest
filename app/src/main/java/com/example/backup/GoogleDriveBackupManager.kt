@@ -1,213 +1,130 @@
 package com.example.backup
 
-import android.app.Activity
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
+import android.net.Uri
+import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
-sealed interface DriveAuthOutcome {
-    data class Authorized(val accessToken: String, val email: String?) : DriveAuthOutcome
-    data class NeedsConsent(val pendingIntent: PendingIntent) : DriveAuthOutcome
-    data class Error(val message: String) : DriveAuthOutcome
-}
+data class LinkedDriveFile(
+    val uriString: String,
+    val displayName: String,
+    val persistableGranted: Boolean
+)
 
-private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitTask(): T =
-    suspendCancellableCoroutine { cont ->
-        addOnSuccessListener { result -> cont.resume(result) }
-        addOnFailureListener { exc -> cont.resumeWithException(exc) }
-        addOnCanceledListener { cont.cancel() }
-    }
-
+/**
+ * Manages automatic and manual Google Drive file backups via Android Storage Access Framework (SAF)
+ * with persistable URI permissions. This eliminates unverified GCP OAuth ("testing mode") blocks
+ * and works on every Google account directly through the installed Google Drive DocumentsProvider.
+ */
 object GoogleDriveBackupManager {
-    private const val BACKUP_FILE_NAME = "AmarHishab_Backup.json"
-    private const val SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
-    private const val SCOPE_EMAIL = "https://www.googleapis.com/auth/userinfo.email"
 
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .writeTimeout(45, TimeUnit.SECONDS)
-            .build()
-    }
+    const val DRIVE_INITIAL_DOC_URI = "content://com.google.android.apps.docs.storage/document/acc%3D1"
 
-    private fun buildRequest(accountEmail: String?): AuthorizationRequest =
-        AuthorizationRequest.builder()
-            .setRequestedScopes(
-                listOf(
-                    Scope(SCOPE_DRIVE_FILE),
-                    Scope(SCOPE_EMAIL)
-                )
-            )
-            .apply {
-                val clean = accountEmail?.trim().orEmpty()
-                if (clean.contains("@")) {
-                    setAccount(android.accounts.Account(clean, "com.google"))
-                }
-            }
-            .build()
-
-    suspend fun authorizeDrive(activity: Activity, accountEmail: String? = null): DriveAuthOutcome {
-        return try {
-            val result = Identity.getAuthorizationClient(activity)
-                .authorize(buildRequest(accountEmail))
-                .awaitTask()
-            val pending = result.pendingIntent
-            if (result.hasResolution() && pending != null) {
-                DriveAuthOutcome.NeedsConsent(pending)
-            } else {
-                val token = result.accessToken
-                if (token.isNullOrBlank()) {
-                    DriveAuthOutcome.Error("Direct Drive API unavailable. Use 'Save to Drive App' or 'Save / Pick via Drive'.")
-                } else {
-                    val email = fetchEmail(token) ?: accountEmail
-                    DriveAuthOutcome.Authorized(token, email)
-                }
-            }
-        } catch (e: Exception) {
-            DriveAuthOutcome.Error(
-                e.localizedMessage ?: "Direct Drive API unavailable. Use 'Save to Drive App' or 'Save / Pick via Drive'."
-            )
-        }
-    }
-
-    suspend fun parseConsentResult(context: Context, data: Intent?): DriveAuthOutcome {
-        return try {
-            val result = Identity.getAuthorizationClient(context)
-                .getAuthorizationResultFromIntent(data)
-            val token = result.accessToken
-            if (token.isNullOrBlank()) {
-                DriveAuthOutcome.Error("Google Drive permission was not granted.")
-            } else {
-                val email = fetchEmail(token)
-                DriveAuthOutcome.Authorized(token, email)
-            }
-        } catch (e: Exception) {
-            DriveAuthOutcome.Error(e.localizedMessage ?: "Google Drive authorization cancelled.")
-        }
-    }
-
-    private suspend fun fetchEmail(accessToken: String): String? = withContext(Dispatchers.IO) {
+    fun takePersistablePermission(context: Context, uri: Uri): LinkedDriveFile {
+        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val writeOnlyFlag = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        var persisted = false
         try {
-            val req = Request.Builder()
-                .url("https://www.googleapis.com/oauth2/v3/userinfo")
-                .header("Authorization", "Bearer $accessToken")
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val body = resp.body?.string().orEmpty()
-                JSONObject(body).optString("email").takeIf { it.isNotBlank() }
+            context.contentResolver.takePersistableUriPermission(uri, rwFlags)
+            persisted = true
+        } catch (_: SecurityException) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, writeOnlyFlag)
+                persisted = true
+            } catch (_: SecurityException) {
+                persisted = false
             }
         } catch (_: Exception) {
-            null
+            persisted = false
         }
+
+        val name = resolveDisplayName(context, uri)
+        return LinkedDriveFile(
+            uriString = uri.toString(),
+            displayName = name,
+            persistableGranted = persisted
+        )
     }
 
-    suspend fun uploadBackup(accessToken: String, jsonPayload: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val existingId = findExistingBackupFileId(accessToken)
-            if (existingId != null) {
-                val req = Request.Builder()
-                    .url("https://www.googleapis.com/upload/drive/v3/files/$existingId?uploadType=media")
-                    .header("Authorization", "Bearer $accessToken")
-                    .patch(jsonPayload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("Google Drive upload failed (${resp.code})")
-                    }
-                }
-                Result.success("Updated $BACKUP_FILE_NAME in Google Drive")
-            } else {
-                val boundary = "amar_hishab_boundary_${System.currentTimeMillis()}"
-                val metadataJson = JSONObject().apply {
-                    put("name", BACKUP_FILE_NAME)
-                    put("mimeType", "application/json")
-                    put("description", "Amar Hishab Personal & Shop Finance Backup")
-                }.toString()
-
-                val multipartBody = buildString {
-                    append("--$boundary\r\n")
-                    append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-                    append(metadataJson)
-                    append("\r\n--$boundary\r\n")
-                    append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-                    append(jsonPayload)
-                    append("\r\n--$boundary--")
-                }
-
-                val req = Request.Builder()
-                    .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-                    .header("Authorization", "Bearer $accessToken")
-                    .post(multipartBody.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("Google Drive create failed (${resp.code})")
-                    }
-                }
-                Result.success("Saved $BACKUP_FILE_NAME to Google Drive")
+    fun hasPersistedWritePermission(context: Context, uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        val target = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        return try {
+            context.contentResolver.persistedUriPermissions.any { perm ->
+                perm.uri == target && perm.isWritePermission
             }
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            false
         }
     }
 
-    suspend fun downloadLatestBackup(accessToken: String): Result<String> = withContext(Dispatchers.IO) {
+    fun releasePersistedPermission(context: Context, uriString: String) {
+        if (uriString.isBlank()) return
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
         try {
-            val fileId = findExistingBackupFileId(accessToken)
-                ?: return@withContext Result.failure(IllegalStateException("No $BACKUP_FILE_NAME found in Google Drive."))
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.releasePersistableUriPermission(uri, flags)
+        } catch (_: Exception) {
+        }
+    }
 
-            val req = Request.Builder()
-                .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
-                .header("Authorization", "Bearer $accessToken")
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("Google Drive download failed (${resp.code})")
+    suspend fun writeBackupToUri(context: Context, uriString: String, jsonPayload: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            if (uriString.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("No Drive backup file linked."))
+            }
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull()
+                ?: return@withContext Result.failure(IllegalStateException("Invalid Drive file URI."))
+            try {
+                val stream = try {
+                    context.contentResolver.openOutputStream(uri, "wt")
+                } catch (_: Exception) {
+                    context.contentResolver.openOutputStream(uri, "w")
+                } ?: context.contentResolver.openOutputStream(uri)
+                    ?: return@withContext Result.failure(IllegalStateException("Cannot write to linked Drive file."))
+                stream.use { out ->
+                    out.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                    out.flush()
                 }
-                val content = resp.body?.string().orEmpty()
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun readBackupFromUri(context: Context, uriString: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (uriString.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("No Drive backup file linked."))
+            }
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull()
+                ?: return@withContext Result.failure(IllegalStateException("Invalid Drive file URI."))
+            try {
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    .orEmpty()
                 if (content.isBlank()) {
-                    throw IllegalStateException("Google Drive backup file is empty.")
+                    Result.failure(IllegalStateException("Linked Drive backup file is empty."))
+                } else {
+                    Result.success(content)
                 }
-                Result.success(content)
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
 
-    private fun findExistingBackupFileId(accessToken: String): String? {
-        val query = "name = '$BACKUP_FILE_NAME' and trashed = false"
-        val encodedQ = java.net.URLEncoder.encode(query, "UTF-8")
-        val url = "https://www.googleapis.com/drive/v3/files?q=$encodedQ&spaces=drive&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=1"
-        val req = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $accessToken")
-            .get()
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val body = resp.body?.string().orEmpty()
-            val files = JSONObject(body).optJSONArray("files") ?: return null
-            if (files.length() == 0) return null
-            return files.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
+    private fun resolveDisplayName(context: Context, uri: Uri): String {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) cursor.getString(idx) else null
+                    } else null
+                }?.takeIf { it.isNotBlank() } ?: "AmarHishab_AutoSync.json"
+        } catch (_: Exception) {
+            "AmarHishab_AutoSync.json"
         }
     }
 }

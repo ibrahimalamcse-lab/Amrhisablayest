@@ -16,11 +16,15 @@ import android.provider.MediaStore
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.example.model.AccountBook
+import com.example.model.AccountHistoryEntry
+import com.example.model.BookEntry
 import com.example.model.BudgetItem
 import com.example.model.BudgetPlan
 import com.example.model.CurrencyCode
 import com.example.model.FinanceTransaction
 import com.example.model.LoanRecord
+import com.example.model.SavingsAccount
 import com.example.model.ShopEntry
 import com.example.util.CurrencyFormatter
 import org.json.JSONArray
@@ -36,7 +40,10 @@ data class BackupPayload(
     val transactions: List<FinanceTransaction>,
     val budgets: List<BudgetPlan>,
     val loans: List<LoanRecord>,
-    val shopEntries: List<ShopEntry>
+    val shopEntries: List<ShopEntry>,
+    val books: List<AccountBook> = emptyList(),
+    val bookEntries: List<BookEntry> = emptyList(),
+    val savings: List<SavingsAccount> = emptyList()
 )
 
 data class SavedExportResult(
@@ -453,12 +460,12 @@ object ExportManager {
                 budget.budgetType,
                 budget.channel,
                 if (budget.settled) "Settled" else "Active",
-                String.format(Locale.US, "%.2f", CurrencyFormatter.fromBdt(budget.totalApproxBdt(), currency))
+                String.format(Locale.US, "%.2f", CurrencyFormatter.fromBdt(budget.totalEffectiveBdt(), currency))
             )
         )
-        rows.add(if (includeCategory) listOf("", "", "", "", "") else listOf("", "", "", ""))
+        rows.add(if (includeCategory) listOf("", "", "", "", "", "") else listOf("", "", "", "", ""))
         if (includeCategory) {
-            rows.add(listOf("Item / Product", "Quantity", "Category", "Approx Price (${currency.code})", "Purchased"))
+            rows.add(listOf("Item / Product", "Quantity", "Category", "Approx Price (${currency.code})", "Actual Paid (${currency.code})", "Purchased"))
             budget.items.forEach { item ->
                 rows.add(
                     listOf(
@@ -466,18 +473,20 @@ object ExportManager {
                         item.quantity.ifBlank { "-" },
                         item.category,
                         String.format(Locale.US, "%.2f", CurrencyFormatter.fromBdt(item.approxPriceBdt, currency)),
+                        item.actualPriceBdt?.let { String.format(Locale.US, "%.2f", CurrencyFormatter.fromBdt(it, currency)) } ?: "-",
                         if (item.purchased) "Yes" else "No"
                     )
                 )
             }
         } else {
-            rows.add(listOf("Item / Product", "Quantity", "Approx Price (${currency.code})", "Purchased"))
+            rows.add(listOf("Item / Product", "Quantity", "Approx Price (${currency.code})", "Actual Paid (${currency.code})", "Purchased"))
             budget.items.forEach { item ->
                 rows.add(
                     listOf(
                         item.name,
                         item.quantity.ifBlank { "-" },
                         String.format(Locale.US, "%.2f", CurrencyFormatter.fromBdt(item.approxPriceBdt, currency)),
+                        item.actualPriceBdt?.let { String.format(Locale.US, "%.2f", CurrencyFormatter.fromBdt(it, currency)) } ?: "-",
                         if (item.purchased) "Yes" else "No"
                     )
                 )
@@ -508,14 +517,47 @@ object ExportManager {
         return buildXlsxBytes(title, rows)
     }
 
+    private fun historyToJsonArray(history: List<AccountHistoryEntry>): JSONArray {
+        val arr = JSONArray()
+        history.takeLast(200).forEach { h ->
+            arr.put(JSONObject().apply {
+                put("id", h.id)
+                put("deltaType", h.deltaType)
+                put("amountBdt", h.amountBdt)
+                put("channel", h.channel)
+                put("note", h.note)
+                put("timeMillis", h.timeMillis)
+            })
+        }
+        return arr
+    }
+
+    private fun parseHistoryJsonArray(arr: JSONArray?): List<AccountHistoryEntry> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            AccountHistoryEntry(
+                id = o.optString("id", ""),
+                deltaType = o.optString("deltaType", "INITIAL"),
+                amountBdt = o.optDouble("amountBdt", 0.0),
+                channel = o.optString("channel", "CASH"),
+                note = o.optString("note", ""),
+                timeMillis = o.optLong("timeMillis", System.currentTimeMillis())
+            )
+        }
+    }
+
     fun exportBackupJson(
         transactions: List<FinanceTransaction>,
         budgets: List<BudgetPlan>,
         loans: List<LoanRecord>,
-        shopEntries: List<ShopEntry>
+        shopEntries: List<ShopEntry>,
+        books: List<AccountBook> = emptyList(),
+        bookEntries: List<BookEntry> = emptyList(),
+        savings: List<SavingsAccount> = emptyList()
     ): String {
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
 
         val txArr = JSONArray()
@@ -540,6 +582,9 @@ object ExportManager {
                     put("name", item.name)
                     put("quantity", item.quantity)
                     put("approxPriceBdt", item.approxPriceBdt)
+                    if (item.actualPriceBdt != null) {
+                        put("actualPriceBdt", item.actualPriceBdt)
+                    }
                     put("category", item.category)
                     put("purchased", item.purchased)
                 })
@@ -569,6 +614,7 @@ object ExportManager {
                 put("reminderMinutesBefore", l.reminderMinutesBefore)
                 put("reminderEnabled", l.reminderEnabled)
                 put("note", l.note)
+                put("history", historyToJsonArray(l.history))
             })
         }
         root.put("loans", loanArr)
@@ -588,9 +634,63 @@ object ExportManager {
                 put("reminderMinutesBefore", s.reminderMinutesBefore)
                 put("reminderEnabled", s.reminderEnabled)
                 put("note", s.note)
+                put("history", historyToJsonArray(s.history))
             })
         }
         root.put("shopEntries", shopArr)
+
+        val booksArr = JSONArray()
+        books.forEach { bk ->
+            booksArr.put(JSONObject().apply {
+                put("id", bk.id)
+                put("name", bk.name)
+                put("bookType", bk.bookType)
+                put("description", bk.description)
+                put("archived", bk.archived)
+                put("updatedMillis", bk.updatedMillis)
+            })
+        }
+        root.put("books", booksArr)
+
+        val bookEntriesArr = JSONArray()
+        bookEntries.forEach { be ->
+            bookEntriesArr.put(JSONObject().apply {
+                put("id", be.id)
+                put("bookId", be.bookId)
+                put("entryType", be.entryType)
+                put("titleOrPerson", be.titleOrPerson)
+                put("phone", be.phone ?: "")
+                put("amountBdt", be.amountBdt)
+                put("paidAmountBdt", be.paidAmountBdt)
+                put("settled", be.settled)
+                put("channel", be.channel)
+                put("note", be.note)
+                put("entryTimeMillis", be.entryTimeMillis)
+                put("history", historyToJsonArray(be.history))
+            })
+        }
+        root.put("bookEntries", bookEntriesArr)
+
+        val savingsArr = JSONArray()
+        savings.forEach { sv ->
+            savingsArr.put(JSONObject().apply {
+                put("id", sv.id)
+                put("title", sv.title)
+                put("category", sv.category)
+                put("institution", sv.institution)
+                put("accountNumber", sv.accountNumber)
+                put("balanceBdt", sv.balanceBdt)
+                put("targetBdt", sv.targetBdt)
+                put("goldQuantity", sv.goldQuantity)
+                put("goldUnit", sv.goldUnit)
+                put("interestRateNote", sv.interestRateNote)
+                put("note", sv.note)
+                put("updatedMillis", sv.updatedMillis)
+                put("history", historyToJsonArray(sv.history))
+            })
+        }
+        root.put("savings", savingsArr)
+
         return root.toString(2)
     }
 
@@ -622,11 +722,15 @@ object ExportManager {
                 val iArr = o.optJSONArray("items") ?: JSONArray()
                 for (j in 0 until iArr.length()) {
                     val io = iArr.getJSONObject(j)
+                    val actualPrice = if (io.has("actualPriceBdt") && !io.isNull("actualPriceBdt")) {
+                        io.optDouble("actualPriceBdt", 0.0).coerceAtLeast(0.0)
+                    } else null
                     items.add(
                         BudgetItem(
                             name = io.optString("name", "Item"),
                             quantity = io.optString("quantity", ""),
                             approxPriceBdt = io.optDouble("approxPriceBdt", 0.0),
+                            actualPriceBdt = actualPrice,
                             category = io.optString("category", "General"),
                             purchased = io.optBoolean("purchased", false)
                         )
@@ -660,7 +764,8 @@ object ExportManager {
                         dueTimeMillis = o.optLong("dueTimeMillis", System.currentTimeMillis()),
                         reminderMinutesBefore = o.optLong("reminderMinutesBefore", 60L),
                         reminderEnabled = o.optBoolean("reminderEnabled", true),
-                        note = o.optString("note", "")
+                        note = o.optString("note", ""),
+                        history = parseHistoryJsonArray(o.optJSONArray("history"))
                     )
                 )
             }
@@ -682,11 +787,74 @@ object ExportManager {
                         dueTimeMillis = o.optLong("dueTimeMillis", System.currentTimeMillis()),
                         reminderMinutesBefore = o.optLong("reminderMinutesBefore", 60L),
                         reminderEnabled = o.optBoolean("reminderEnabled", true),
-                        note = o.optString("note", "")
+                        note = o.optString("note", ""),
+                        history = parseHistoryJsonArray(o.optJSONArray("history"))
                     )
                 )
             }
-            Result.success(BackupPayload(txs, budgets, loans, shops))
+
+            val books = mutableListOf<AccountBook>()
+            val bkArr = root.optJSONArray("books") ?: JSONArray()
+            for (i in 0 until bkArr.length()) {
+                val o = bkArr.getJSONObject(i)
+                books.add(
+                    AccountBook(
+                        id = o.optString("id", ""),
+                        name = o.optString("name", "My Book"),
+                        bookType = o.optString("bookType", "BUSINESS"),
+                        description = o.optString("description", ""),
+                        archived = o.optBoolean("archived", false),
+                        updatedMillis = o.optLong("updatedMillis", System.currentTimeMillis())
+                    )
+                )
+            }
+
+            val bookEntries = mutableListOf<BookEntry>()
+            val beArr = root.optJSONArray("bookEntries") ?: JSONArray()
+            for (i in 0 until beArr.length()) {
+                val o = beArr.getJSONObject(i)
+                bookEntries.add(
+                    BookEntry(
+                        id = o.optString("id", ""),
+                        bookId = o.optString("bookId", ""),
+                        entryType = o.optString("entryType", "CASH_IN"),
+                        titleOrPerson = o.optString("titleOrPerson", "Entry"),
+                        phone = o.optString("phone").takeIf { it.isNotBlank() },
+                        amountBdt = o.optDouble("amountBdt", 0.0),
+                        paidAmountBdt = o.optDouble("paidAmountBdt", 0.0),
+                        settled = o.optBoolean("settled", false),
+                        channel = o.optString("channel", "CASH"),
+                        note = o.optString("note", ""),
+                        entryTimeMillis = o.optLong("entryTimeMillis", System.currentTimeMillis()),
+                        history = parseHistoryJsonArray(o.optJSONArray("history"))
+                    )
+                )
+            }
+
+            val savings = mutableListOf<SavingsAccount>()
+            val svArr = root.optJSONArray("savings") ?: JSONArray()
+            for (i in 0 until svArr.length()) {
+                val o = svArr.getJSONObject(i)
+                savings.add(
+                    SavingsAccount(
+                        id = o.optString("id", ""),
+                        title = o.optString("title", "Savings"),
+                        category = o.optString("category", "BANK"),
+                        institution = o.optString("institution", ""),
+                        accountNumber = o.optString("accountNumber", ""),
+                        balanceBdt = o.optDouble("balanceBdt", 0.0),
+                        targetBdt = o.optDouble("targetBdt", 0.0),
+                        goldQuantity = o.optDouble("goldQuantity", 0.0),
+                        goldUnit = o.optString("goldUnit", "NONE"),
+                        interestRateNote = o.optString("interestRateNote", ""),
+                        note = o.optString("note", ""),
+                        updatedMillis = o.optLong("updatedMillis", System.currentTimeMillis()),
+                        history = parseHistoryJsonArray(o.optJSONArray("history"))
+                    )
+                )
+            }
+
+            Result.success(BackupPayload(txs, budgets, loans, shops, books, bookEntries, savings))
         } catch (e: Exception) {
             Result.failure(e)
         }

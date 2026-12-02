@@ -60,23 +60,41 @@ test("Unauthenticated user cannot read or write any collection", async () => {
   );
 });
 
-test("Owner can CRUD transactions, budgets, loans, shopEntries, and preferences", async () => {
+test("Owner can CRUD preferences, transactions, budgets, loans, shopEntries, categories, and savedItems", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const ts = new Date(Date.now() - 2000);
 
-  // Preferences
+  // Preferences (including new themes & autoSyncEnabled)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").set({
       userId: ALICE_UID,
       language: "BN",
-      themeStyle: "LEAVES",
+      themeStyle: "COBALT_GOLD",
       darkMode: "SYSTEM",
       fontChoice: "HIND_SILIGURI",
+      fontScale: 1.0,
       currency: "BDT",
       biometricEnabled: false,
+      swipeToDeleteEnabled: true,
+      autoSyncEnabled: true,
+      hideHomeAmounts: false,
+      hideScreenshotAmounts: true,
+      homeBlurLevelDp: 12.0,
       lastBackupAt: Date.now(),
+      lastDriveBackupAt: 0,
+      lastCloudSyncAt: Date.now(),
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").update({
+      autoSyncEnabled: false,
+      hideHomeAmounts: true,
+      hideScreenshotAmounts: false,
+      homeBlurLevelDp: 24.0,
+      themeStyle: "ROYAL_VIOLET",
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
@@ -102,7 +120,7 @@ test("Owner can CRUD transactions, budgets, loans, shopEntries, and preferences"
     })
   );
 
-  // Budget create + settle + post-settlement item edit
+  // Budget create + item actualPriceBdt + settle (both with and without linkedTxId)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("budgets").doc("b1").set({
       userId: ALICE_UID,
@@ -121,10 +139,24 @@ test("Owner can CRUD transactions, budgets, loans, shopEntries, and preferences"
       settled: true,
       linkedTxId: "tx1",
       items: [
-        { name: "Rice", quantity: "5kg", approxPriceBdt: 420, category: "Grocery", purchased: true },
-        { name: "Oil", quantity: "2L", approxPriceBdt: 350, category: "Grocery", purchased: true },
+        { name: "Rice", quantity: "5kg", approxPriceBdt: 400, actualPriceBdt: 420, category: "Grocery", purchased: true },
+        { name: "Oil", quantity: "2L", approxPriceBdt: 350, actualPriceBdt: 340, category: "Grocery", purchased: true },
       ],
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  // Copy budget and settle without adding expense to main account (no linkedTxId)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("budgets").doc("b2_copy").set({
+      userId: ALICE_UID,
+      title: "Weekly Bazar (Copy)",
+      budgetType: "SHOPPING",
+      channel: "CASH",
+      settled: true,
+      items: [{ name: "Rice", quantity: "5kg", approxPriceBdt: 400, actualPriceBdt: 410, category: "Grocery", purchased: true }],
+      note: "",
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 
@@ -155,7 +187,7 @@ test("Owner can CRUD transactions, budgets, loans, shopEntries, and preferences"
     })
   );
 
-  // Shop entry create + settle
+  // Shop entry create + continuous hisab update (add due & partial payment)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("shopEntries").doc("s1").set({
       userId: ALICE_UID,
@@ -170,14 +202,107 @@ test("Owner can CRUD transactions, budgets, loans, shopEntries, and preferences"
       reminderMinutesBefore: 120,
       reminderEnabled: true,
       note: "",
+      history: [{ id: "h1", deltaType: "INITIAL", amountBdt: 3400, channel: "CASH", note: "Opening", timeMillis: Date.now() }],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("shopEntries").doc("s1").update({
+      amountBdt: 4000,
+      paidAmountBdt: 1500,
+      settled: false,
+      history: [
+        { id: "h1", deltaType: "INITIAL", amountBdt: 3400, channel: "CASH", note: "Opening", timeMillis: Date.now() },
+        { id: "h2", deltaType: "DUE_ADDED", amountBdt: 600, channel: "CASH", note: "Sugar", timeMillis: Date.now() },
+        { id: "h3", deltaType: "PAYMENT", amountBdt: 1500, channel: "MFS", note: "bKash", timeMillis: Date.now() }
+      ],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Talikhata books & entries
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("books").doc("bk1").set({
+      userId: ALICE_UID,
+      name: "Pharmacy Business",
+      bookType: "BUSINESS",
+      description: "Daily counter khata",
+      archived: false,
+      updatedMillis: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("bookEntries").doc("be1").set({
+      userId: ALICE_UID,
+      bookId: "bk1",
+      entryType: "DUE_GIVEN",
+      titleOrPerson: "Kamal Uddin",
+      phone: "+8801712000000",
+      amountBdt: 1800,
+      paidAmountBdt: 500,
+      settled: false,
+      channel: "CASH",
+      note: "Medicine credit",
+      entryTimeMillis: Date.now(),
+      history: [],
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // List queries on empty & populated subcollections
+  // Separate Savings Vault (Gold & Bank)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savings").doc("sav_gold").set({
+      userId: ALICE_UID,
+      title: "Family Gold",
+      category: "GOLD",
+      institution: "Bank Locker",
+      accountNumber: "L-204",
+      balanceBdt: 260000,
+      targetBdt: 500000,
+      goldQuantity: 2.0,
+      goldUnit: "VORI",
+      interestRateNote: "22K",
+      note: "Savings gold",
+      updatedMillis: Date.now(),
+      history: [{ id: "sh1", deltaType: "DEPOSIT", amountBdt: 260000, channel: "CASH", note: "Initial", timeMillis: Date.now() }],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Categories & savedItems
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("categories").doc("cat_food").set({
+      userId: ALICE_UID,
+      name: "Food",
+      txType: "EXPENSE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedItems").doc("item_rice").set({
+      userId: ALICE_UID,
+      name: "Rice",
+      defaultCategory: "Grocery",
+      lastPriceBdt: 400,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("transactions").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("books").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savings").get()
   );
 });
 

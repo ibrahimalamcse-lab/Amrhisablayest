@@ -87,6 +87,62 @@ enum class ReportPeriod(val labelEn: String, val labelBn: String) {
     CUSTOM("Custom", "কাস্টম")
 }
 
+enum class AccountDeltaType(val labelEn: String, val labelBn: String) {
+    INITIAL("Opened", "হিসাব শুরু"),
+    DUE_ADDED("Added Due", "আরো বাকি"),
+    PAYMENT("Payment", "পরিশোধ"),
+    DEPOSIT("Deposit", "জমা"),
+    WITHDRAWAL("Withdraw", "উত্তোলন"),
+    EDITED("Edited", "সংশোধিত"),
+    REOPENED("Reopened", "পুনরায় চালু")
+}
+
+data class AccountHistoryEntry(
+    val id: String = "",
+    val deltaType: String = AccountDeltaType.INITIAL.name,
+    val amountBdt: Double = 0.0,
+    val channel: String = PaymentChannel.CASH.name,
+    val note: String = "",
+    val timeMillis: Long = System.currentTimeMillis()
+) {
+    fun deltaTypeEnum(): AccountDeltaType = enumSafe(deltaType, AccountDeltaType.INITIAL)
+    fun channelEnum(): PaymentChannel = enumSafe(channel, PaymentChannel.CASH)
+}
+
+enum class BookType(val labelEn: String, val labelBn: String) {
+    BUSINESS("Business", "ব্যবসা"),
+    SHOP("Shop / Store", "দোকান"),
+    PERSONAL("Personal", "ব্যক্তিগত"),
+    PROJECT("Work / Project", "কাজ / প্রজেক্ট"),
+    AGRICULTURE("Farm / Agro", "কৃষি / খামার"),
+    EVENT("Event / Family", "অনুষ্ঠান / পরিবার"),
+    OTHER("Other", "অন্যান্য")
+}
+
+enum class BookEntryType(val labelEn: String, val labelBn: String) {
+    CASH_IN("Cash In", "জমা / আয়"),
+    CASH_OUT("Cash Out", "খরচ / ব্যয়"),
+    DUE_GIVEN("Due (Baki)", "বাকি"),
+    PAYMENT_RECEIVED("Got Paid", "আদায়")
+}
+
+enum class SavingsCategory(val labelEn: String, val labelBn: String) {
+    BANK("Bank Account", "ব্যাংক"),
+    DPS_FDR("DPS / FDR", "ডিপিএস / এফডিআর"),
+    GOLD("Gold", "স্বর্ণ / সোনা"),
+    MFS("MFS Wallet", "বিকাশ / নগদ"),
+    CASH("Cash Vault", "নগদ সঞ্চয়"),
+    INVESTMENT("Sanchaypatra / Asset", "সঞ্চয়পত্র / জমি"),
+    OTHER("Other Savings", "অন্যান্য")
+}
+
+enum class GoldUnit(val labelEn: String, val labelBn: String) {
+    NONE("-", "-"),
+    VORI("Vori", "ভরি"),
+    ANA("Ana", "আনা"),
+    GRAM("Gram", "গ্রাম")
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
@@ -117,9 +173,16 @@ data class UserPreferences(
     val currency: String = CurrencyCode.BDT.name,
     val biometricEnabled: Boolean = false,
     val swipeToDeleteEnabled: Boolean = true,
+    val autoSyncEnabled: Boolean = true,
+    val hideHomeAmounts: Boolean = false,
+    val hideScreenshotAmounts: Boolean = false,
+    val homeBlurLevelDp: Float = 12f,
     val driveAccountEmail: String = "",
+    val driveAutoSyncUri: String = "",
+    val driveAutoSyncLabel: String = "",
     val lastBackupAt: Long = 0L,
-    val lastDriveBackupAt: Long = 0L
+    val lastDriveBackupAt: Long = 0L,
+    val lastCloudSyncAt: Long = 0L
 ) {
     fun langEnum(): AppLanguage = enumSafe(language, AppLanguage.EN)
     fun themeEnum(): ThemeStyle = enumSafe(themeStyle, ThemeStyle.EMERALD)
@@ -147,9 +210,13 @@ data class BudgetItem(
     val name: String = "",
     val quantity: String = "",
     val approxPriceBdt: Double = 0.0,
+    val actualPriceBdt: Double? = null,
     val category: String = "General",
     val purchased: Boolean = false
-)
+) {
+    fun effectivePriceBdt(): Double =
+        if (purchased && actualPriceBdt != null) actualPriceBdt else approxPriceBdt
+}
 
 data class BudgetPlan(
     val id: String = "",
@@ -164,6 +231,24 @@ data class BudgetPlan(
     fun budgetTypeEnum(): BudgetType = enumSafe(budgetType, BudgetType.SHOPPING)
     fun channelEnum(): PaymentChannel = enumSafe(channel, PaymentChannel.CASH)
     fun totalApproxBdt(): Double = items.sumOf { it.approxPriceBdt }
+    fun totalEffectiveBdt(): Double = items.sumOf { it.effectivePriceBdt() }
+    fun purchasedSpentBdt(): Double = items.filter { it.purchased }.sumOf { it.actualPriceBdt ?: it.approxPriceBdt }
+    fun purchasedCount(): Int = items.count { it.purchased }
+    fun duplicateForCopy(copySuffix: String = "(Copy)"): BudgetPlan = BudgetPlan(
+        id = "",
+        title = if (title.isBlank()) "" else "$title $copySuffix".trim(),
+        budgetType = budgetType,
+        channel = channel,
+        settled = false,
+        linkedTxId = null,
+        items = items.map {
+            it.copy(
+                purchased = false,
+                actualPriceBdt = null
+            )
+        },
+        note = note
+    )
 }
 
 data class LoanRecord(
@@ -178,7 +263,8 @@ data class LoanRecord(
     val dueTimeMillis: Long = System.currentTimeMillis() + 7L * 86_400_000L,
     val reminderMinutesBefore: Long = 60L,
     val reminderEnabled: Boolean = true,
-    val note: String = ""
+    val note: String = "",
+    val history: List<AccountHistoryEntry> = emptyList()
 ) {
     fun directionEnum(): LoanDirection = enumSafe(direction, LoanDirection.LENT)
     fun channelEnum(): PaymentChannel = enumSafe(channel, PaymentChannel.CASH)
@@ -198,11 +284,64 @@ data class ShopEntry(
     val dueTimeMillis: Long = System.currentTimeMillis() + 3L * 86_400_000L,
     val reminderMinutesBefore: Long = 60L,
     val reminderEnabled: Boolean = true,
-    val note: String = ""
+    val note: String = "",
+    val history: List<AccountHistoryEntry> = emptyList()
 ) {
     fun entryTypeEnum(): ShopEntryType = enumSafe(entryType, ShopEntryType.CASH_SALE)
     fun channelEnum(): PaymentChannel = enumSafe(channel, PaymentChannel.CASH)
     fun remainingBdt(): Double = (amountBdt - paidAmountBdt).coerceAtLeast(0.0)
+}
+
+data class AccountBook(
+    val id: String = "",
+    val name: String = "",
+    val bookType: String = BookType.BUSINESS.name,
+    val description: String = "",
+    val archived: Boolean = false,
+    val updatedMillis: Long = System.currentTimeMillis()
+) {
+    fun bookTypeEnum(): BookType = enumSafe(bookType, BookType.BUSINESS)
+}
+
+data class BookEntry(
+    val id: String = "",
+    val bookId: String = "",
+    val entryType: String = BookEntryType.CASH_IN.name,
+    val titleOrPerson: String = "",
+    val phone: String? = null,
+    val amountBdt: Double = 0.0,
+    val paidAmountBdt: Double = 0.0,
+    val settled: Boolean = false,
+    val channel: String = PaymentChannel.CASH.name,
+    val note: String = "",
+    val entryTimeMillis: Long = System.currentTimeMillis(),
+    val history: List<AccountHistoryEntry> = emptyList()
+) {
+    fun entryTypeEnum(): BookEntryType = enumSafe(entryType, BookEntryType.CASH_IN)
+    fun channelEnum(): PaymentChannel = enumSafe(channel, PaymentChannel.CASH)
+    fun remainingDueBdt(): Double =
+        if (entryTypeEnum() == BookEntryType.DUE_GIVEN) (amountBdt - paidAmountBdt).coerceAtLeast(0.0) else 0.0
+}
+
+data class SavingsAccount(
+    val id: String = "",
+    val title: String = "",
+    val category: String = SavingsCategory.BANK.name,
+    val institution: String = "",
+    val accountNumber: String = "",
+    val balanceBdt: Double = 0.0,
+    val targetBdt: Double = 0.0,
+    val goldQuantity: Double = 0.0,
+    val goldUnit: String = GoldUnit.NONE.name,
+    val interestRateNote: String = "",
+    val note: String = "",
+    val updatedMillis: Long = System.currentTimeMillis(),
+    val history: List<AccountHistoryEntry> = emptyList()
+) {
+    fun categoryEnum(): SavingsCategory = enumSafe(category, SavingsCategory.BANK)
+    fun goldUnitEnum(): GoldUnit = enumSafe(goldUnit, GoldUnit.NONE)
+    fun progressFraction(): Float =
+        if (targetBdt > 0.0) (balanceBdt / targetBdt).toFloat().coerceIn(0f, 1f) else 0f
 }
 
 inline fun <reified T : Enum<T>> enumSafe(raw: String?, default: T): T {
