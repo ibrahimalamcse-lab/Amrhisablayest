@@ -265,6 +265,11 @@ fun BudgetEditorScreen(
         if (it.purchased && it.actualPriceBdt != null) it.actualPriceBdt
         else CurrencyFormatter.toBdt(it.priceInput.toDoubleOrNull() ?: 0.0, currency)
     }
+    val doneItemsCount = itemRows.count { it.purchased }
+    val doneSpentBdt = itemRows.filter { it.purchased }.sumOf {
+        it.actualPriceBdt ?: CurrencyFormatter.toBdt(it.priceInput.toDoubleOrNull() ?: 0.0, currency)
+    }
+    val doneLeftBdt = (singleTotalBdt - doneSpentBdt).coerceAtLeast(0.0)
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(
             modifier = Modifier
@@ -297,14 +302,19 @@ fun BudgetEditorScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val spentSuffix = if (doneItemsCount > 0) {
+                                    " • ${strings.budgetSpentLabel}: ${CurrencyFormatter.format(doneSpentBdt, currency)} • ${strings.budgetLeftLabel}: ${CurrencyFormatter.format(doneLeftBdt, currency)}"
+                                } else ""
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "${toBudgetItems(itemRows).size} items • ${CurrencyFormatter.format(singleTotalBdt, currency)}",
+                                        text = "${toBudgetItems(itemRows).size} items • ${CurrencyFormatter.format(singleTotalBdt, currency)}$spentSuffix",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     if (autoSavedLabel != null) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {

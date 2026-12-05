@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -110,6 +111,7 @@ fun ReportsScreen(
     metricsFn: (List<FinanceTransaction>) -> SummaryMetrics,
     onOpenVoice: () -> Unit = {},
     onOpenPhotoScan: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -285,6 +287,16 @@ fun ReportsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
+                        onClick = onOpenCalculator,
+                        modifier = Modifier.size(48.dp).testTag("open_calculator_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Calculate,
+                            contentDescription = strings.calculatorTitle,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
                         onClick = onOpenPhotoScan,
                         modifier = Modifier.size(48.dp).testTag("tab_scan_button_4")
                     ) {
@@ -444,6 +456,16 @@ fun ReportsScreen(
                     }
                 }
             }
+        }
+
+        // Monthly Interactive Calendar View (shows Income & Expense per day across all months)
+        item {
+            ReportCalendarCard(
+                allTransactions = allTxs,
+                language = language,
+                currency = currency,
+                hideAmounts = hideScreenshotAmounts
+            )
         }
 
         // Expense Category Breakdown Card

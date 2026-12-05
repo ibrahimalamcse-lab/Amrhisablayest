@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -98,6 +99,7 @@ fun SavingsScreen(
     totalSavingsVaultBdt: Double,
     onOpenVoice: () -> Unit,
     onOpenPhotoScan: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onRequestAddSavings: () -> Unit,
     onRequestEditSavings: (SavingsAccount) -> Unit,
     onAdjustSavings: (SavingsAccount, Boolean, Double, PaymentChannel, String, Double?) -> Unit,
@@ -148,6 +150,19 @@ fun SavingsScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenCalculator()
+                        },
+                        modifier = Modifier.size(48.dp).testTag("open_calculator_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Calculate,
+                            contentDescription = strings.calculatorTitle,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -833,6 +834,7 @@ fun BookDetailScreen(
     onEditBook: () -> Unit,
     onOpenVoice: () -> Unit,
     onOpenPhotoScan: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onSaveEntry: (BookEntry) -> Unit,
     onAddMoreDue: (BookEntry, Double, PaymentChannel, String) -> Unit,
     onPayEntryPartial: (BookEntry, Double, PaymentChannel, String) -> Unit,
@@ -901,6 +903,9 @@ fun BookDetailScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onOpenCalculator, modifier = Modifier.size(48.dp).testTag("open_calculator_button")) {
+                            Icon(Icons.Default.Calculate, contentDescription = strings.calculatorTitle, tint = MaterialTheme.colorScheme.primary)
+                        }
                         IconButton(onClick = onOpenPhotoScan, modifier = Modifier.size(48.dp).testTag("book_scan_button")) {
                             Icon(Icons.Default.DocumentScanner, contentDescription = strings.scanPhotoAction, tint = MaterialTheme.colorScheme.primary)
                         }

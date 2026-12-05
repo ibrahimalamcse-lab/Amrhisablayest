@@ -82,6 +82,8 @@ fun CollapsibleFolderCard(
     count: Int? = null,
     trailingAmount: String? = null,
     trailingAmountColor: Color = MaterialTheme.colorScheme.primary,
+    trailingSubtext: String? = null,
+    trailingSubtextColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -180,15 +182,31 @@ fun CollapsibleFolderCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!trailingAmount.isNullOrBlank()) {
-                        Text(
-                            text = trailingAmount,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = trailingAmountColor,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.width(4.dp))
+                    if (!trailingAmount.isNullOrBlank() || !trailingSubtext.isNullOrBlank()) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            if (!trailingAmount.isNullOrBlank()) {
+                                Text(
+                                    text = trailingAmount,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = trailingAmountColor,
+                                    maxLines = 1
+                                )
+                            }
+                            if (!trailingSubtext.isNullOrBlank()) {
+                                Text(
+                                    text = trailingSubtext,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = trailingSubtextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
@@ -319,10 +337,13 @@ fun HomeFoldersDirectory(
             } else {
                 budgets.forEach { budget ->
                     val innerOpen = budget.id in expandedInnerBudgetIds
+                    val doneSub = if (budget.purchasedCount() > 0) {
+                        " • ${strings.budgetSpentLabel}: ${CurrencyFormatter.formatOrMask(budget.purchasedSpentBdt(), currency, hideAmounts)} | ${strings.budgetLeftLabel}: ${CurrencyFormatter.formatOrMask(budget.remainingToSpendBdt(), currency, hideAmounts)}"
+                    } else ""
                     FolderNestedRowCard(
                         icon = Icons.Default.ShoppingBag,
                         title = budget.title,
-                        subtitle = "${if (language == AppLanguage.BN) budget.budgetTypeEnum().labelBn else budget.budgetTypeEnum().labelEn} • ${budget.purchasedCount()}/${budget.items.size} • ${if (budget.settled) strings.settled else strings.active}",
+                        subtitle = "${if (language == AppLanguage.BN) budget.budgetTypeEnum().labelBn else budget.budgetTypeEnum().labelEn} • ${budget.purchasedCount()}/${budget.items.size} • ${if (budget.settled) strings.settled else strings.active}$doneSub",
                         amount = CurrencyFormatter.formatOrMask(budget.totalEffectiveBdt(), currency, hideAmounts),
                         accent = if (budget.settled) incomeColor else primaryColor,
                         onClick = {

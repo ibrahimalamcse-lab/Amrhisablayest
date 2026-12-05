@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
@@ -132,6 +133,7 @@ fun SettingsScreen(
     onBuildBackupJson: () -> String,
     onRestoreBackupJson: (String) -> Unit,
     onOpenVoice: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -313,15 +315,27 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(
-                    onClick = onOpenVoice,
-                    modifier = Modifier.size(48.dp).testTag("tab_voice_button_5")
-                ) {
-                    Icon(
-                        Icons.Default.Mic,
-                        contentDescription = strings.voiceCommand,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenCalculator,
+                        modifier = Modifier.size(48.dp).testTag("open_calculator_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Calculate,
+                            contentDescription = strings.calculatorTitle,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenVoice,
+                        modifier = Modifier.size(48.dp).testTag("tab_voice_button_5")
+                    ) {
+                        Icon(
+                            Icons.Default.Mic,
+                            contentDescription = strings.voiceCommand,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }

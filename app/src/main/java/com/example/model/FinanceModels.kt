@@ -84,7 +84,8 @@ enum class ReportPeriod(val labelEn: String, val labelBn: String) {
     DAILY("Daily", "দৈনিক"),
     WEEKLY("Weekly", "সাপ্তাহিক"),
     MONTHLY("Monthly", "মাসিক"),
-    CUSTOM("Custom", "কাস্টম")
+    CUSTOM("Custom", "কাস্টম"),
+    ALL("All Time", "সব সময়")
 }
 
 enum class AccountDeltaType(val labelEn: String, val labelBn: String) {
@@ -233,6 +234,7 @@ data class BudgetPlan(
     fun totalApproxBdt(): Double = items.sumOf { it.approxPriceBdt }
     fun totalEffectiveBdt(): Double = items.sumOf { it.effectivePriceBdt() }
     fun purchasedSpentBdt(): Double = items.filter { it.purchased }.sumOf { it.actualPriceBdt ?: it.approxPriceBdt }
+    fun remainingToSpendBdt(): Double = (totalEffectiveBdt() - purchasedSpentBdt()).coerceAtLeast(0.0)
     fun purchasedCount(): Int = items.count { it.purchased }
     fun duplicateForCopy(copySuffix: String = "(Copy)"): BudgetPlan = BudgetPlan(
         id = "",

@@ -399,4 +399,198 @@ class ExampleUnitTest {
         assertEquals(2.0, goldDraft.goldQuantity, 0.01)
         assertEquals("Apan Jewellers", goldDraft.institution)
     }
+
+    @Test
+    fun lensOcrEngine_extractsReceiptAndMfsDraftFromRecognizedText() {
+        val receiptOcr = com.example.data.LensOcrResult(
+            fullText = "Shwapno Super Shop\nRice 5kg 420\nSoybean Oil 2L 360\nGrand Total Tk 780",
+            lines = listOf(
+                "Shwapno Super Shop",
+                "Rice 5kg 420",
+                "Soybean Oil 2L 360",
+                "Grand Total Tk 780"
+            )
+        )
+        val draft = com.example.data.LensOcrEngine.buildSmartDraftFromOcr(
+            ocr = receiptOcr,
+            fallbackCurrency = CurrencyCode.BDT,
+            language = AppLanguage.EN,
+            categories = emptyList()
+        )
+        assertEquals(780.0, draft.amountBdt, 0.01)
+        assertEquals(ScannedTargetKind.BUDGET, draft.targetKind)
+        assertEquals(2, draft.budgetItems.size)
+        assertEquals("Shwapno Super Shop", draft.titleOrPerson)
+
+        val bkashOcr = com.example.data.LensOcrResult(
+            fullText = "bKash Payment\nPaid Tk 1,250 to Lazz Pharma\n01712345678",
+            lines = listOf("bKash Payment", "Paid Tk 1,250 to Lazz Pharma", "01712345678")
+        )
+        val bkashDraft = com.example.data.LensOcrEngine.buildSmartDraftFromOcr(
+            ocr = bkashOcr,
+            fallbackCurrency = CurrencyCode.BDT,
+            language = AppLanguage.EN,
+            categories = emptyList()
+        )
+        assertEquals(1250.0, bkashDraft.amountBdt, 0.01)
+        assertEquals(PaymentChannel.MFS, bkashDraft.channel)
+        assertEquals("01712345678", bkashDraft.phone)
+    }
+
+    @Test
+    fun appCheckAndPhotoScanErrorFormatting_workAccurately() {
+        assertFalse(com.example.firebase.isValidNonSentinelToken(null))
+        assertFalse(com.example.firebase.isValidNonSentinelToken(""))
+        assertFalse(com.example.firebase.isValidNonSentinelToken(com.example.firebase.APP_CHECK_ERROR_SENTINEL_TOKEN))
+        assertTrue(com.example.firebase.isValidNonSentinelToken("valid.jwt.token"))
+
+        val withOcr = PhotoScanAnalyzer.formatAiFailureMessage(
+            rawMsg = "reCAPTCHA timeout",
+            hasOcrFallback = true,
+            language = AppLanguage.EN
+        )
+        assertTrue(withOcr.contains("Showing On-Device Lens OCR results."))
+
+        val withoutOcr = PhotoScanAnalyzer.formatAiFailureMessage(
+            rawMsg = "reCAPTCHA timeout",
+            hasOcrFallback = false,
+            language = AppLanguage.EN
+        )
+        assertFalse(withoutOcr.contains("Showing On-Device Lens OCR results."))
+        assertTrue(withoutOcr.contains("reCAPTCHA timeout"))
+    }
+
+    @Test
+    fun documentAutoCrop_trimsDarkBorderAroundReceipt() {
+        val w = 80
+        val h = 100
+        val luma = IntArray(w * h) { 24 } // Dark desk background
+        for (y in 20 until 80) {
+            for (x in 16 until 64) {
+                luma[y * w + x] = 235 // Bright paper receipt in center
+            }
+        }
+        val bounds = PhotoScanAnalyzer.computeDocumentCropBoundsFromLuminance(luma, w, h)
+        assertTrue(bounds != null)
+        val b = bounds!!
+        assertTrue(b[0] <= 16 && b[0] >= 10)
+        assertTrue(b[1] <= 20 && b[1] >= 14)
+        assertTrue(b[2] >= 64 && b[2] <= 70)
+        assertTrue(b[3] >= 80 && b[3] <= 86)
+    }
+
+    @Test
+    fun calculatorEvaluator_handlesPrecedenceParenthesesPercentAndBanglaDigits() {
+        assertEquals(14.0, com.example.ui.CalculatorEvaluator.evaluate("2+3×4").getOrThrow(), 0.001)
+        assertEquals(20.0, com.example.ui.CalculatorEvaluator.evaluate("(2+3)×4").getOrThrow(), 0.001)
+        assertEquals(220.0, com.example.ui.CalculatorEvaluator.evaluate("200+10%").getOrThrow(), 0.001)
+        assertEquals(150.0, com.example.ui.CalculatorEvaluator.evaluate("১২৫+২৫").getOrThrow(), 0.001)
+        assertEquals("2.5", com.example.ui.CalculatorEvaluator.formatResult(10.0 / 4.0))
+        assertTrue(com.example.ui.CalculatorEvaluator.evaluate("10÷0").isFailure)
+    }
+
+    @Test
+    fun monthlyHomeCarryover_resetsIncomeAndExpenseWhileCarryingBalance() {
+        val novCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 15, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val decCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 5, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val txs = listOf(
+            com.example.model.FinanceTransaction(
+                id = "1",
+                type = TxType.INCOME.name,
+                amountBdt = 5000.0,
+                channel = PaymentChannel.BANK.name,
+                txTimeMillis = novCal.timeInMillis
+            ),
+            com.example.model.FinanceTransaction(
+                id = "2",
+                type = TxType.EXPENSE.name,
+                amountBdt = 2000.0,
+                channel = PaymentChannel.CASH.name,
+                txTimeMillis = novCal.timeInMillis
+            ),
+            com.example.model.FinanceTransaction(
+                id = "3",
+                type = TxType.INCOME.name,
+                amountBdt = 1000.0,
+                channel = PaymentChannel.CASH.name,
+                txTimeMillis = decCal.timeInMillis
+            ),
+            com.example.model.FinanceTransaction(
+                id = "4",
+                type = TxType.EXPENSE.name,
+                amountBdt = 400.0,
+                channel = PaymentChannel.MFS.name,
+                txTimeMillis = decCal.timeInMillis
+            )
+        )
+        val decSummary = com.example.viewmodel.computeMonthlyCarryoverMetrics(txs, decCal.timeInMillis)
+        assertEquals(3000.0, decSummary.openingBalanceBdt, 0.01)
+        assertEquals(1000.0, decSummary.incomeBdt, 0.01)
+        assertEquals(400.0, decSummary.expenseBdt, 0.01)
+        assertEquals(3600.0, decSummary.savingsBdt, 0.01)
+        // Cumulative channel balances across months remain accurate
+        assertEquals(5000.0, decSummary.channels.bankNetBdt, 0.01)
+        assertEquals(-1000.0, decSummary.channels.cashNetBdt, 0.01)
+        assertEquals(-400.0, decSummary.channels.mfsNetBdt, 0.01)
+
+        // All-time report metrics still show combined totals
+        val allTime = com.example.viewmodel.computeRawSummaryMetrics(txs)
+        assertEquals(6000.0, allTime.incomeBdt, 0.01)
+        assertEquals(2400.0, allTime.expenseBdt, 0.01)
+        assertEquals(3600.0, allTime.savingsBdt, 0.01)
+    }
+
+    @Test
+    fun budgetPlan_computesSpentAndRemainingAccuratelyWhenMarkedDone() {
+        val plan = BudgetPlan(
+            title = "Bazar",
+            items = listOf(
+                BudgetItem(name = "Rice", approxPriceBdt = 600.0, actualPriceBdt = 580.0, purchased = true),
+                BudgetItem(name = "Oil", approxPriceBdt = 400.0, purchased = false)
+            )
+        )
+        assertEquals(980.0, plan.totalEffectiveBdt(), 0.01)
+        assertEquals(580.0, plan.purchasedSpentBdt(), 0.01)
+        assertEquals(400.0, plan.remainingToSpendBdt(), 0.01)
+    }
+
+    @Test
+    fun reportCalendar_aggregatesDailyIncomeAndExpenseForSelectedMonth() {
+        val d1 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 4, 9, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val d2 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 4, 18, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dOtherMonth = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 4, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val txs = listOf(
+            com.example.model.FinanceTransaction(id = "a", type = TxType.INCOME.name, amountBdt = 1500.0, txTimeMillis = d1),
+            com.example.model.FinanceTransaction(id = "b", type = TxType.EXPENSE.name, amountBdt = 350.0, txTimeMillis = d2),
+            com.example.model.FinanceTransaction(id = "c", type = TxType.EXPENSE.name, amountBdt = 999.0, txTimeMillis = dOtherMonth)
+        )
+        val map = com.example.ui.aggregateCalendarMonthDays(txs, 2026, java.util.Calendar.DECEMBER)
+        assertEquals(1, map.size)
+        val dec4 = map[4]!!
+        assertEquals(1500.0, dec4.incomeBdt, 0.01)
+        assertEquals(350.0, dec4.expenseBdt, 0.01)
+        assertEquals(2, dec4.transactions.size)
+
+        assertEquals("৳0", com.example.ui.formatCalendarCompactAmount(0.0, CurrencyCode.BDT))
+        assertEquals("৳350", com.example.ui.formatCalendarCompactAmount(350.0, CurrencyCode.BDT))
+        assertEquals("৳1.5k", com.example.ui.formatCalendarCompactAmount(1500.0, CurrencyCode.BDT))
+        assertEquals("৳125k", com.example.ui.formatCalendarCompactAmount(125000.0, CurrencyCode.BDT))
+        assertEquals("৳1.5M", com.example.ui.formatCalendarCompactAmount(1500000.0, CurrencyCode.BDT))
+    }
 }

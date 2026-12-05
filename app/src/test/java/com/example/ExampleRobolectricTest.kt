@@ -27,21 +27,23 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `decodeBitmapForScan opens and scales FileProvider image uri`() = runBlocking {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val scanDir = File(context.cacheDir, "scans").apply { mkdirs() }
-    val photoFile = File(scanDir, "test_receipt.jpg")
-    val srcBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
-    FileOutputStream(photoFile).use { out ->
-      srcBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-    }
-    srcBitmap.recycle()
+  fun `decodeBitmapForScan opens and scales FileProvider image uri`() {
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val scanDir = File(context.cacheDir, "scans").apply { mkdirs() }
+      val photoFile = File(scanDir, "test_receipt.jpg")
+      val srcBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+      FileOutputStream(photoFile).use { out ->
+        srcBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+      }
+      srcBitmap.recycle()
 
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
-    val decoded = PhotoScanAnalyzer.decodeBitmapForScan(context, uri, maxDimPx = 400)
-    assertTrue(decoded.width in 1..400)
-    assertTrue(decoded.height in 1..400)
-    decoded.recycle()
-    photoFile.delete()
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+      val decoded = PhotoScanAnalyzer.decodeBitmapForScan(context, uri, maxDimPx = 400)
+      assertTrue(decoded.width in 1..400)
+      assertTrue(decoded.height in 1..400)
+      decoded.recycle()
+      photoFile.delete()
+    }
   }
 }

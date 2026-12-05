@@ -140,7 +140,13 @@ data class LocalizedStrings(
     val expandAll: String,
     val collapseAll: String,
     val shopAccountsSubLabel: String,
-    val savingsAccountsSubLabel: String
+    val savingsAccountsSubLabel: String,
+    val calculatorTitle: String,
+    val startingBalance: String,
+    val budgetSpentLabel: String,
+    val budgetLeftLabel: String,
+    val calendarViewTitle: String,
+    val noEntriesForDay: String
 )
 
 object AppStrings {
@@ -282,7 +288,13 @@ object AppStrings {
         expandAll = "Expand All",
         collapseAll = "Collapse All",
         shopAccountsSubLabel = "Shop Accounts",
-        savingsAccountsSubLabel = "Savings Accounts"
+        savingsAccountsSubLabel = "Savings Accounts",
+        calculatorTitle = "Calculator",
+        startingBalance = "Starting Bal.",
+        budgetSpentLabel = "Spent",
+        budgetLeftLabel = "Left",
+        calendarViewTitle = "Monthly Calendar",
+        noEntriesForDay = "No transactions on this date"
     )
 
     private val bn = LocalizedStrings(
@@ -423,7 +435,13 @@ object AppStrings {
         expandAll = "সব খুলুন",
         collapseAll = "সব বন্ধ করুন",
         shopAccountsSubLabel = "দোকান হিসাব",
-        savingsAccountsSubLabel = "সঞ্চয় অ্যাকাউন্ট"
+        savingsAccountsSubLabel = "সঞ্চয় অ্যাকাউন্ট",
+        calculatorTitle = "ক্যালকুলেটর",
+        startingBalance = "শুরুর ব্যালেন্স",
+        budgetSpentLabel = "খরচ",
+        budgetLeftLabel = "বাকি",
+        calendarViewTitle = "মাসিক ক্যালেন্ডার",
+        noEntriesForDay = "এই তারিখে কোনো লেনদেন নেই"
     )
 
     fun get(lang: AppLanguage): LocalizedStrings = if (lang == AppLanguage.BN) bn else en

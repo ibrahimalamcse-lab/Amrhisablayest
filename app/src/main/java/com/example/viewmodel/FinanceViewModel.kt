@@ -12,6 +12,7 @@ import com.example.backup.GoogleDriveBackupManager
 import com.example.data.CloudSyncRepository
 import com.example.data.LocalFinanceRepository
 import com.example.data.LocalPrefsStore
+import com.example.data.LensOcrResult
 import com.example.data.PhotoScanAnalyzer
 import com.example.data.ScannedEntryDraft
 import com.example.data.ScannedTargetKind
@@ -81,8 +82,95 @@ data class SummaryMetrics(
     val incomeBdt: Double = 0.0,
     val expenseBdt: Double = 0.0,
     val savingsBdt: Double = 0.0,
+    val openingBalanceBdt: Double = 0.0,
     val channels: ChannelBalances = ChannelBalances()
 )
+
+fun computeRawSummaryMetrics(list: List<FinanceTransaction>): SummaryMetrics {
+    var income = 0.0
+    var expense = 0.0
+    var cashIn = 0.0
+    var cashOut = 0.0
+    var bankIn = 0.0
+    var bankOut = 0.0
+    var mfsIn = 0.0
+    var mfsOut = 0.0
+
+    list.forEach { tx ->
+        val isIncome = tx.type == TxType.INCOME.name
+        if (isIncome) income += tx.amountBdt else expense += tx.amountBdt
+        val channel = runCatching { PaymentChannel.valueOf(tx.channel) }.getOrDefault(PaymentChannel.CASH)
+        when (channel) {
+            PaymentChannel.CASH -> if (isIncome) cashIn += tx.amountBdt else cashOut += tx.amountBdt
+            PaymentChannel.BANK -> if (isIncome) bankIn += tx.amountBdt else bankOut += tx.amountBdt
+            PaymentChannel.MFS -> if (isIncome) mfsIn += tx.amountBdt else mfsOut += tx.amountBdt
+        }
+    }
+
+    return SummaryMetrics(
+        incomeBdt = income,
+        expenseBdt = expense,
+        savingsBdt = income - expense,
+        openingBalanceBdt = 0.0,
+        channels = ChannelBalances(
+            cashNetBdt = cashIn - cashOut,
+            bankNetBdt = bankIn - bankOut,
+            mfsNetBdt = mfsIn - mfsOut,
+            cashInBdt = cashIn,
+            cashOutBdt = cashOut,
+            bankInBdt = bankIn,
+            bankOutBdt = bankOut,
+            mfsInBdt = mfsIn,
+            mfsOutBdt = mfsOut
+        )
+    )
+}
+
+fun computeMonthlyCarryoverMetrics(
+    list: List<FinanceTransaction>,
+    nowMillis: Long = System.currentTimeMillis()
+): SummaryMetrics {
+    val startCal = Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val monthStartMillis = startCal.timeInMillis
+    val nextMonthCal = (startCal.clone() as Calendar).apply {
+        add(Calendar.MONTH, 1)
+    }
+    val nextMonthStartMillis = nextMonthCal.timeInMillis
+
+    val priorTxs = list.filter { it.txTimeMillis < monthStartMillis }
+    val currentMonthTxs = list.filter { it.txTimeMillis in monthStartMillis until nextMonthStartMillis }
+    val upToCurrentMonthTxs = list.filter { it.txTimeMillis < nextMonthStartMillis }
+
+    val priorMetrics = computeRawSummaryMetrics(priorTxs)
+    val monthMetrics = computeRawSummaryMetrics(currentMonthTxs)
+    val cumulativeMetrics = computeRawSummaryMetrics(upToCurrentMonthTxs)
+
+    val openingBalance = priorMetrics.incomeBdt - priorMetrics.expenseBdt
+    return SummaryMetrics(
+        incomeBdt = monthMetrics.incomeBdt,
+        expenseBdt = monthMetrics.expenseBdt,
+        savingsBdt = openingBalance + monthMetrics.incomeBdt - monthMetrics.expenseBdt,
+        openingBalanceBdt = openingBalance,
+        channels = ChannelBalances(
+            cashNetBdt = cumulativeMetrics.channels.cashNetBdt,
+            bankNetBdt = cumulativeMetrics.channels.bankNetBdt,
+            mfsNetBdt = cumulativeMetrics.channels.mfsNetBdt,
+            cashInBdt = monthMetrics.channels.cashInBdt,
+            cashOutBdt = monthMetrics.channels.cashOutBdt,
+            bankInBdt = monthMetrics.channels.bankInBdt,
+            bankOutBdt = monthMetrics.channels.bankOutBdt,
+            mfsInBdt = monthMetrics.channels.mfsInBdt,
+            mfsOutBdt = monthMetrics.channels.mfsOutBdt
+        )
+    )
+}
 
 class FinanceViewModel(
     private val localRepository: LocalFinanceRepository,
@@ -102,6 +190,12 @@ class FinanceViewModel(
 
     private val _scannedPreviewBitmap = MutableStateFlow<Bitmap?>(null)
     val scannedPreviewBitmap: StateFlow<Bitmap?> = _scannedPreviewBitmap.asStateFlow()
+
+    private val _scanOcrResult = MutableStateFlow<LensOcrResult?>(null)
+    val scanOcrResult: StateFlow<LensOcrResult?> = _scanOcrResult.asStateFlow()
+
+    private val _scanAiWarning = MutableStateFlow<String?>(null)
+    val scanAiWarning: StateFlow<String?> = _scanAiWarning.asStateFlow()
 
     private val _driveBusy = MutableStateFlow(false)
     val driveBusy: StateFlow<Boolean> = _driveBusy.asStateFlow()
@@ -207,7 +301,7 @@ class FinanceViewModel(
     val summaryMetrics: StateFlow<SummaryMetrics> =
         transactionsState.combine(MutableStateFlow(Unit)) { txUi, _ ->
             val list = (txUi as? UiState.Success)?.data.orEmpty()
-            computeMetrics(list)
+            computeMonthlyHomeMetrics(list)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), SummaryMetrics())
 
     init {
@@ -352,41 +446,13 @@ class FinanceViewModel(
         }
     }
 
-    fun computeMetrics(list: List<FinanceTransaction>): SummaryMetrics {
-        var income = 0.0
-        var expense = 0.0
-        var cashIn = 0.0
-        var cashOut = 0.0
-        var bankIn = 0.0
-        var bankOut = 0.0
-        var mfsIn = 0.0
-        var mfsOut = 0.0
-        list.forEach { tx ->
-            val isIn = tx.txTypeEnum() == TxType.INCOME
-            if (isIn) income += tx.amountBdt else expense += tx.amountBdt
-            when (tx.channelEnum()) {
-                PaymentChannel.CASH -> if (isIn) cashIn += tx.amountBdt else cashOut += tx.amountBdt
-                PaymentChannel.BANK -> if (isIn) bankIn += tx.amountBdt else bankOut += tx.amountBdt
-                PaymentChannel.MFS -> if (isIn) mfsIn += tx.amountBdt else mfsOut += tx.amountBdt
-            }
-        }
-        return SummaryMetrics(
-            incomeBdt = income,
-            expenseBdt = expense,
-            savingsBdt = income - expense,
-            channels = ChannelBalances(
-                cashNetBdt = cashIn - cashOut,
-                bankNetBdt = bankIn - bankOut,
-                mfsNetBdt = mfsIn - mfsOut,
-                cashInBdt = cashIn,
-                cashOutBdt = cashOut,
-                bankInBdt = bankIn,
-                bankOutBdt = bankOut,
-                mfsInBdt = mfsIn,
-                mfsOutBdt = mfsOut
-            )
-        )
-    }
+    fun computeMetrics(list: List<FinanceTransaction>): SummaryMetrics =
+        computeRawSummaryMetrics(list)
+
+    fun computeMonthlyHomeMetrics(
+        list: List<FinanceTransaction>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): SummaryMetrics = computeMonthlyCarryoverMetrics(list, nowMillis)
 
     fun filterTransactionsByPeriod(
         list: List<FinanceTransaction>,
@@ -394,6 +460,7 @@ class FinanceViewModel(
         customStartMillis: Long,
         customEndMillis: Long
     ): List<FinanceTransaction> {
+        if (period == ReportPeriod.ALL) return list
         val cal = Calendar.getInstance()
         val now = System.currentTimeMillis()
         val start = when (period) {
@@ -410,9 +477,11 @@ class FinanceViewModel(
                 cal.set(Calendar.HOUR_OF_DAY, 0)
                 cal.set(Calendar.MINUTE, 0)
                 cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
                 cal.timeInMillis
             }
             ReportPeriod.CUSTOM -> minOf(customStartMillis, customEndMillis)
+            ReportPeriod.ALL -> 0L
         }
         val end = if (period == ReportPeriod.CUSTOM) maxOf(customStartMillis, customEndMillis) + 86_399_999L else now + 60_000L
         return list.filter { it.txTimeMillis in start..end }
@@ -1134,24 +1203,34 @@ class FinanceViewModel(
     fun analyzeScannedImage(
         uri: Uri,
         targetHint: ScannedTargetKind? = null,
-        defaultBookId: String = ""
+        defaultBookId: String = "",
+        autoCropDocument: Boolean = false
     ) {
         viewModelScope.launch {
             _scanState.value = UiState.Loading
+            _scanAiWarning.value = null
+            _scanOcrResult.value = null
             try {
-                val bitmap = PhotoScanAnalyzer.decodeBitmapForScan(appContext, uri)
+                val bitmap = PhotoScanAnalyzer.decodeBitmapForScan(
+                    context = appContext,
+                    uri = uri,
+                    autoCropDocument = autoCropDocument
+                )
                 _scannedPreviewBitmap.value = bitmap
                 val prefs = preferences.value
-                val result = PhotoScanAnalyzer.analyzeImage(
+                val result = PhotoScanAnalyzer.analyzeImageWithLens(
                     bitmap = bitmap,
                     activeCurrency = prefs.currencyEnum(),
                     language = prefs.langEnum(),
                     categories = categoriesState.value,
                     targetHint = targetHint,
-                    defaultBookId = defaultBookId
+                    defaultBookId = defaultBookId,
+                    context = appContext
                 )
-                result.onSuccess { draft ->
-                    _scanState.value = UiState.Success(draft)
+                result.onSuccess { outcome ->
+                    _scanOcrResult.value = outcome.ocrResult
+                    _scanAiWarning.value = outcome.aiWarning
+                    _scanState.value = UiState.Success(outcome.draft)
                 }.onFailure { err ->
                     Log.e("FinanceViewModel", "Photo scan inference failed", err)
                     _scanState.value = UiState.Error(
@@ -1300,6 +1379,8 @@ class FinanceViewModel(
     fun clearScanState() {
         _scanState.value = null
         _scannedPreviewBitmap.value = null
+        _scanOcrResult.value = null
+        _scanAiWarning.value = null
     }
 
     // --- Cloud & Google Drive SAF Auto-Sync ---

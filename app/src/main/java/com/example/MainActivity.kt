@@ -142,6 +142,9 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
         widgetLaunchAction.value = intent.getStringExtra(WidgetIntents.EXTRA_LAUNCH_ACTION)
     }
 }
@@ -200,6 +203,8 @@ private fun MainAppShell(
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val scanState by viewModel.scanState.collectAsStateWithLifecycle()
     val scannedPreviewBitmap by viewModel.scannedPreviewBitmap.collectAsStateWithLifecycle()
+    val scanOcrResult by viewModel.scanOcrResult.collectAsStateWithLifecycle()
+    val scanAiWarning by viewModel.scanAiWarning.collectAsStateWithLifecycle()
     val isCloudSignedIn by viewModel.isCloudSignedIn.collectAsStateWithLifecycle()
     val driveBusy by viewModel.driveBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -218,6 +223,7 @@ private fun MainAppShell(
     var ledgerSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=Shop, 1=Books, 2=Loans
 
     var homeSpeedDialExpanded by rememberSaveable { mutableStateOf(false) }
+    val calculatorState = com.example.ui.rememberCalculatorPopupState()
     var showVoiceSheet by rememberSaveable { mutableStateOf(false) }
     var showPhotoScanSheet by rememberSaveable { mutableStateOf(false) }
     var photoScanHint by remember { mutableStateOf<ScannedTargetKind?>(null) }
@@ -566,6 +572,7 @@ private fun MainAppShell(
                                             onSpeedDialAction = handleQuickOption,
                                             onOpenVoice = { showVoiceSheet = true },
                                             onOpenPhotoScan = { openPhotoScan(null, "") },
+                                            onOpenCalculator = { calculatorState.open() },
                                             onAddTransaction = { addTxType = it },
                                             onNavigateBudgets = { scope.launch { pagerState.animateScrollToPage(1) } },
                                             onNavigateLedger = {
@@ -616,6 +623,7 @@ private fun MainAppShell(
                                             onDeleteBudget = viewModel::deleteBudget,
                                             onOpenVoice = { showVoiceSheet = true },
                                             onOpenPhotoScan = { openPhotoScan(ScannedTargetKind.BUDGET, "") },
+                                            onOpenCalculator = { calculatorState.open() },
                                             onMessage = viewModel::postStatus
                                         )
                                         2 -> LedgerScreen(
@@ -637,6 +645,7 @@ private fun MainAppShell(
                                                 }
                                                 openPhotoScan(hint, "")
                                             },
+                                            onOpenCalculator = { calculatorState.open() },
                                             onRequestAddShop = {
                                                 editingShopEntry = null
                                                 showShopSheet = true
@@ -684,6 +693,7 @@ private fun MainAppShell(
                                             totalSavingsVaultBdt = totalSavingsVaultBdt,
                                             onOpenVoice = { showVoiceSheet = true },
                                             onOpenPhotoScan = { openPhotoScan(ScannedTargetKind.SAVINGS, "") },
+                                            onOpenCalculator = { calculatorState.open() },
                                             onRequestAddSavings = {
                                                 editingSavings = null
                                                 showSavingsSheet = true
@@ -710,6 +720,7 @@ private fun MainAppShell(
                                             metricsFn = viewModel::computeMetrics,
                                             onOpenVoice = { showVoiceSheet = true },
                                             onOpenPhotoScan = { openPhotoScan(null, "") },
+                                            onOpenCalculator = { calculatorState.open() },
                                             onMessage = viewModel::postStatus
                                         )
                                         5 -> SettingsScreen(
@@ -751,6 +762,7 @@ private fun MainAppShell(
                                             onBuildBackupJson = viewModel::exportBackupJsonString,
                                             onRestoreBackupJson = viewModel::restoreFromBackupJson,
                                             onOpenVoice = { showVoiceSheet = true },
+                                            onOpenCalculator = { calculatorState.open() },
                                             onMessage = viewModel::postStatus
                                         )
                                     }
@@ -775,6 +787,7 @@ private fun MainAppShell(
                     },
                     onOpenVoice = { showVoiceSheet = true },
                     onOpenPhotoScan = { openPhotoScan(ScannedTargetKind.BOOK_ENTRY, activeBook.id) },
+                    onOpenCalculator = { calculatorState.open() },
                     onSaveEntry = viewModel::saveBookEntry,
                     onAddMoreDue = viewModel::addMoreDueToBookEntry,
                     onPayEntryPartial = viewModel::payBookEntryAmount,
@@ -858,6 +871,8 @@ private fun MainAppShell(
                     defaultBookId = photoScanDefaultBookId,
                     scanState = scanState,
                     previewBitmap = scannedPreviewBitmap,
+                    ocrResult = scanOcrResult,
+                    aiWarning = scanAiWarning,
                     onAnalyzeImage = viewModel::analyzeScannedImage,
                     onConfirmSave = { draft ->
                         viewModel.commitScannedDraft(draft)
@@ -932,6 +947,12 @@ private fun MainAppShell(
                     }
                 )
             }
+
+            com.example.ui.GlobalCalculatorOverlay(
+                state = calculatorState,
+                language = lang,
+                onCopiedMessage = viewModel::postStatus
+            )
         }
     }
 }

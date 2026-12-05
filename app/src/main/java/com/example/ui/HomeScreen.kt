@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -142,6 +143,7 @@ fun HomeScreen(
     onSpeedDialAction: (QuickAddOption) -> Unit = {},
     onOpenVoice: () -> Unit,
     onOpenPhotoScan: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onAddTransaction: (TxType) -> Unit,
     onNavigateBudgets: () -> Unit,
     onNavigateLedger: () -> Unit,
@@ -231,9 +233,22 @@ fun HomeScreen(
                         )
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenCalculator()
+                            },
+                            modifier = Modifier.size(48.dp).testTag("open_calculator_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Calculate,
+                                contentDescription = strings.calculatorTitle,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -379,6 +394,38 @@ fun HomeScreen(
                                     imageVector = Icons.Default.DocumentScanner,
                                     contentDescription = strings.scanPhotoAction,
                                     tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        val currentMonthLabel = remember(language) {
+                            val locale = if (language == AppLanguage.BN) java.util.Locale("bn", "BD") else java.util.Locale.US
+                            java.text.SimpleDateFormat("MMM yyyy", locale).format(System.currentTimeMillis())
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth().testTag("home_starting_balance_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$currentMonthLabel • ${strings.startingBalance}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = CurrencyFormatter.formatOrMask(metrics.openingBalanceBdt, currency, hideAmounts),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
                                 )
                             }
                         }

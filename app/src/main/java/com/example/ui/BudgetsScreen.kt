@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -44,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -108,6 +110,7 @@ fun BudgetsScreen(
     onDeleteBudget: (String) -> Unit,
     onOpenVoice: () -> Unit = {},
     onOpenPhotoScan: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -150,6 +153,19 @@ fun BudgetsScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenCalculator()
+                        },
+                        modifier = Modifier.size(48.dp).testTag("open_calculator_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Calculate,
+                            contentDescription = strings.calculatorTitle,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -509,13 +525,20 @@ private fun BudgetPlanCard(
     onOpenXlsx: () -> Unit
 ) {
     val strings = AppStrings.get(language)
+    val incomeColor = incomeAccentColor()
+    val expenseColor = expenseAccentColor()
     val effectiveTotal = budget.totalEffectiveBdt()
     val approxTotal = budget.totalApproxBdt()
     val doneCount = budget.purchasedCount()
+    val spentBdt = budget.purchasedSpentBdt()
+    val leftBdt = budget.remainingToSpendBdt()
     val doneProgress = if (budget.items.isNotEmpty()) {
         if (language == AppLanguage.BN) " • $doneCount/${budget.items.size} সম্পন্ন" else " • $doneCount/${budget.items.size} done"
     } else ""
     val subtitleText = "${if (language == AppLanguage.BN) budget.budgetTypeEnum().labelBn else budget.budgetTypeEnum().labelEn} • ${budget.channelEnum().name} • ${if (budget.settled) strings.settled else strings.active}$doneProgress"
+    val spentLeftSubtext = if (doneCount > 0) {
+        "${strings.budgetSpentLabel}: ${CurrencyFormatter.format(spentBdt, currency)} • ${strings.budgetLeftLabel}: ${CurrencyFormatter.format(leftBdt, currency)}"
+    } else null
 
     CollapsibleFolderCard(
         title = budget.title,
@@ -523,11 +546,90 @@ private fun BudgetPlanCard(
         count = budget.items.size.takeIf { it > 0 },
         trailingAmount = CurrencyFormatter.format(effectiveTotal, currency),
         trailingAmountColor = MaterialTheme.colorScheme.primary,
-        accentColor = if (budget.settled) incomeAccentColor() else MaterialTheme.colorScheme.primary,
+        trailingSubtext = spentLeftSubtext,
+        trailingSubtextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        accentColor = if (budget.settled) incomeColor else MaterialTheme.colorScheme.primary,
         expanded = expanded,
         onToggleExpand = onToggleExpand,
         headerTestTag = "budget_folder_${budget.id}"
     ) {
+        if (doneCount > 0) {
+            val spentRatio = if (effectiveTotal > 0.0) (spentBdt / effectiveTotal).toFloat().coerceIn(0f, 1f) else 0f
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().testTag("budget_spent_left_summary_${budget.id}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = strings.budgetSpentLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = CurrencyFormatter.format(spentBdt, currency),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = expenseColor,
+                                maxLines = 1
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = strings.budgetLeftLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = CurrencyFormatter.format(leftBdt, currency),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = incomeColor,
+                                maxLines = 1
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                text = if (language == AppLanguage.BN) "মোট" else "Total",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = CurrencyFormatter.format(effectiveTotal, currency),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { spentRatio },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                }
+            }
+        }
         if (doneCount > 0 && abs(effectiveTotal - approxTotal) >= 0.5) {
             Text(
                 text = if (language == AppLanguage.BN) {

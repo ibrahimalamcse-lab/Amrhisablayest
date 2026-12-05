@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -122,6 +123,7 @@ fun LedgerScreen(
     bookEntriesState: UiState<List<BookEntry>>,
     onOpenVoice: () -> Unit,
     onOpenPhotoScan: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
     onRequestAddShop: () -> Unit,
     onRequestEditShop: (ShopEntry) -> Unit,
     onAddMoreShopDue: (ShopEntry, Double, PaymentChannel, String) -> Unit,
@@ -208,6 +210,19 @@ fun LedgerScreen(
                 overflow = TextOverflow.Ellipsis
             )
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenCalculator()
+                    },
+                    modifier = Modifier.size(48.dp).testTag("open_calculator_button")
+                ) {
+                    Icon(
+                        Icons.Default.Calculate,
+                        contentDescription = strings.calculatorTitle,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
